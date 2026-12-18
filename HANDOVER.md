@@ -2,11 +2,11 @@
 
 ## Status
 
-PSUB0-A and PSUB0-B are complete on development branch `codex/psub-modernization`, based on reviewed main commit `41122ce2ce37478a8517015539cf121659e80a4f`. PSUB1-A is approved. PSUB1-B1 created the separate reference VM and paused at interactive Windows Setup. The proposed release-build qualification remains a separate approval.
+PSUB0-A and PSUB0-B are complete on development branch `codex/psub-modernization`, based on reviewed main commit `41122ce2ce37478a8517015539cf121659e80a4f`. PSUB1-A is approved. PSUB1-B1 installed and verified the separate Windows reference VM and awaits clean Windows acceptance. Build tool provisioning and release-build qualification remain separate phases.
 
 The [PSUB0 technical audit](documentation/PSUB0-TECHNICAL-AUDIT.md) is the baseline for review. It includes the audited checkout and commit, complete Windows build flow, prioritized findings, execution options, proposed regression tests, and decisions still needed. PSUB0-A was a static audit. A clean Windows build, installer qualification, and runner capacity measurements are still pending.
 
-The [PSUB1 Windows baseline plan](documentation/PSUB1-BASELINE-PLAN.md) records the original guest's toolchain and recovery state. The [PSUB1-B1 results](documentation/PSUB1-B1-RESULTS.md) record the actual storage paths, verified media and candidate configuration. The candidate uses Enterprise Evaluation for time-limited reference testing. The original `PSUBmachine` and `LatestSnapshot1` remain the recovery environment. Guest verification and the media-free `PSUB-Windows-Clean` checkpoint are pending.
+The [PSUB1 Windows baseline plan](documentation/PSUB1-BASELINE-PLAN.md) records the original guest's toolchain and recovery state. The [PSUB1-B1 results](documentation/PSUB1-B1-RESULTS.md) record guest verification, updates, evaluation expiry, and the media-free `PSUB-Windows-Clean` disk checkpoint on the external SSD. Windows booted successfully from the new chain. Firmware and TPM state export and independent restore remain unverified. The original `PSUBmachine` and `LatestSnapshot1` remain the recovery environment.
 
 ## Architecture and review priorities
 
