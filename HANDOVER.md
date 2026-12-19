@@ -2,9 +2,9 @@
 
 ## Status
 
-PSUB0-A and PSUB0-B are complete on development branch `codex/psub-modernization`, based on reviewed main commit `41122ce2ce37478a8517015539cf121659e80a4f`. PSUB1-A, the four PSUB1-B1 acceptance checks, and PSUB1-B2 are approved. PSUB1-C1 static artifact validation is approved. PSUB1-C2 installer validation is in progress.
+PSUB0-A and PSUB0-B are complete on development branch `codex/psub-modernization`, based on reviewed main commit `41122ce2ce37478a8517015539cf121659e80a4f`. PSUB1-A, the four PSUB1-B1 acceptance checks, and PSUB1-B2 are approved. PSUB1-C1 static artifact validation is approved. PSUB1-C2 installer validation is complete and awaiting technical review.
 
-The [PSUB0 technical audit](documentation/PSUB0-TECHNICAL-AUDIT.md) is the baseline for review. It includes the audited checkout and commit, complete Windows build flow, prioritized findings, execution options, proposed regression tests, and decisions still needed. Installer qualification and hosted-runner capacity measurements are pending.
+The [PSUB0 technical audit](documentation/PSUB0-TECHNICAL-AUDIT.md) is the baseline for review. It includes the audited checkout and commit, complete Windows build flow, prioritized findings, execution options, proposed regression tests, and decisions still needed. Enterprise deployment qualification and hosted-runner capacity measurements are pending.
 
 The [PSUB1 Windows baseline plan](documentation/PSUB1-BASELINE-PLAN.md) records the original guest's toolchain and recovery state. The [PSUB1-B1 results](documentation/PSUB1-B1-RESULTS.md) record guest verification, updates, evaluation expiry, and the media-free `PSUB-Windows-Clean` disk checkpoint on the external SSD. Windows booted successfully from the new chain. Firmware and TPM state export and independent restore remain unverified. The original `PSUBmachine` and `LatestSnapshot1` remain the recovery environment.
 
@@ -12,7 +12,7 @@ The [PSUB1-B2 results](documentation/PSUB1-B2-RESULTS.md) record installation, i
 
 The [PSUB1-C1 results](documentation/PSUB1-C1-RESULTS.md) record the signature-verified source, 37-minute CLI build, guest disk usage, Build Evidence, and static validation of the unsigned Windows bundle and 47 other collected files. The artifacts and raw evidence stay on the external SSD. Signing, publication and changes to the build engine or UI require separate approval.
 
-The [PSUB1-C2 results](documentation/PSUB1-C2-RESULTS.md) record creation of the disposable `PSUBmachine-installer-test` VM and verification of the exported release ZIP and its 48 files. Installer execution is authorized on that disposable guest. Windows Setup, OOBE and guest-agent installation are pending operator confirmation.
+The [PSUB1-C2 results](documentation/PSUB1-C2-RESULTS.md) record checksum verification and successful interactive, silent and offline installation on the disposable `PSUBmachine-installer-test` VM. The x64 runtime and offline pip checks passed. The unsigned bundle upgraded official Python 3.12.10 in place. The tested Python installations and the separately installed launcher were removed successfully. Raw evidence remains private on the external SSD.
 
 ## Architecture and review priorities
 
