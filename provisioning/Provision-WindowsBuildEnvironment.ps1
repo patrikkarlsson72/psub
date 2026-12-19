@@ -6,29 +6,14 @@ param(
     [string]$WorkRoot,
     [ValidateSet('Toolchain', 'All')]
     [string]$Stage = 'All',
-    [string]$BootstrapManifest
+    [switch]$TestCompatibility
 )
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'windows-build-tools.json') -Raw | ConvertFrom-Json
-$bootstrap = $null
-if ($Stage -eq 'All') {
-    if (-not $BootstrapManifest) { throw 'Supply the local enterprise-approved Python package manifest.' }
-    $bootstrap = Get-Content -LiteralPath $BootstrapManifest -Raw | ConvertFrom-Json
-    if ($bootstrap.version -notmatch '^3\.12\.\d+$' -or
-        [version]$bootstrap.version -lt [version]$manifest.python.minimumVersion) {
-        throw "The approved bootstrap must be Python 3.12 at or above $($manifest.python.minimumVersion)."
-    }
-    if ($bootstrap.kind -notin 'archive', 'exe', 'msi' -or
-        $bootstrap.package.file -notmatch '^[A-Za-z0-9][A-Za-z0-9._+\-]*$' -or
-        $bootstrap.package.sha256 -notmatch '^[0-9A-Fa-f]{64}$' -or
-        $bootstrap.pythonRelativePath -notmatch '^(?:[A-Za-z0-9_-]+[\\/])*python\.exe$') {
-        throw 'Invalid enterprise bootstrap manifest fields.'
-    }
-    if ($bootstrap.kind -ne 'archive' -and -not $bootstrap.package.publisher) {
-        throw 'A signed bootstrap installer requires its expected publisher.'
-    }
+if ($TestCompatibility -and $Stage -ne 'All') {
+    throw '-TestCompatibility requires the All stage.'
 }
 
 $root = [IO.Path]::GetFullPath($WorkRoot)
@@ -70,7 +55,7 @@ function Get-VerifiedArtifact($Artifact) {
     }
     $digest = (Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash
     if ($digest -ne $Artifact.sha256) { throw "SHA-256 mismatch for $($Artifact.file)." }
-    $verification = [ordered]@{ file = $Artifact.file; sha256 = $digest; cached = $cached }
+    $verification = [ordered]@{ file = $Artifact.file; uri = $Artifact.uri; sha256 = $digest; cached = $cached }
     if ($Artifact.publisher) {
         $signature = Get-AuthenticodeSignature -LiteralPath $download
         if ($signature.Status -ne 'Valid' -or
@@ -119,10 +104,70 @@ function Test-GitVersion {
 }
 
 function Test-BootstrapPython($Path) {
-    $version = & $Path -B -I -c 'import struct,sys; print(sys.version.split()[0],struct.calcsize(chr(80))*8)'
-    if ($LASTEXITCODE -ne 0 -or $version -ne "$($bootstrap.version) 64") {
+    $version = & $Path -B -I -c 'import platform,sys; print(sys.version.split()[0],platform.machine())'
+    if ($LASTEXITCODE -ne 0 -or $version -ne "$($manifest.python.version) AMD64") {
         throw 'Bootstrap Python did not report the pinned version and x64 architecture.'
     }
+}
+
+function Invoke-CompatibilityProbe($Name, $Executable, [string[]]$Arguments, $Directory) {
+    $output = Join-Path $Directory "$Name.log"
+    # Native tools may write progress and warnings to stderr on Windows PowerShell.
+    $ErrorActionPreference = 'Continue'
+    & $Executable @Arguments > $output 2>&1
+    $code = $LASTEXITCODE
+    return [ordered]@{ exitCode = $code; log = "$Name.log" }
+}
+
+function Test-ReleaseCompatibility($Python, $Tar) {
+    $results = New-Object 'System.Collections.Generic.List[object]'
+    $evidence.compatibility = $results
+    foreach ($release in $manifest.compatibility) {
+        $version = $release.version
+        $folder = Join-Path $log "compatibility-$version"
+        $testRoot = Join-Path $temp "compatibility-$version"
+        New-Item -ItemType Directory -Path $folder, $testRoot | Out-Null
+        $result = [ordered]@{ target = $version; status = 'failed'; probes = [ordered]@{} }
+        $results.Add($result)
+        try {
+            $archive = Get-VerifiedArtifact $release
+            $result.probes.extract = Invoke-CompatibilityProbe 'extract' $Tar @('-xf', $archive, '-C', $testRoot) $folder
+            if ($result.probes.extract.exitCode -ne 0) { throw 'Source extraction failed.' }
+            $source = Join-Path $testRoot "Python-$version"
+            $result.probes.externalsHelper = Invoke-CompatibilityProbe 'externals-helper' $Python @(
+                '-B', (Join-Path $source 'PCbuild\get_external.py'), '--help') $folder
+            $result.probes.layoutHelper = Invoke-CompatibilityProbe 'layout-helper' $Python @(
+                '-B', (Join-Path $source 'PC\layout\main.py'), '--help') $folder
+
+            $venv = Join-Path $testRoot 'doc-venv'
+            $result.probes.venv = Invoke-CompatibilityProbe 'venv' $Python @('-B', '-I', '-m', 'venv', $venv) $folder
+            if ($result.probes.venv.exitCode -ne 0) { throw 'Documentation venv creation failed.' }
+            $docPython = Join-Path $venv 'Scripts\python.exe'
+            $requirements = Join-Path $source 'Doc\requirements.txt'
+            $result.probes.requirements = Invoke-CompatibilityProbe 'requirements' $docPython @(
+                '-I', '-m', 'pip', '--disable-pip-version-check', '--no-cache-dir', 'install', '-r', $requirements) $folder
+            if ($result.probes.requirements.exitCode -ne 0) { throw 'Documentation requirements installation failed.' }
+            $result.probes.compatSetuptools = Invoke-CompatibilityProbe 'setuptools' $docPython @(
+                '-I', '-m', 'pip', '--disable-pip-version-check', '--no-cache-dir', 'install', 'setuptools<81') $folder
+            $result.probes.pkgResources = Invoke-CompatibilityProbe 'pkg-resources' $docPython @(
+                '-I', '-c', 'import pkg_resources') $folder
+            $result.probes.pipCheck = Invoke-CompatibilityProbe 'pip-check' $docPython @('-I', '-m', 'pip', 'check') $folder
+            $result.probes.freeze = Invoke-CompatibilityProbe 'pip-freeze' $docPython @('-I', '-m', 'pip', 'freeze') $folder
+            $result.probes.sphinxVersion = Invoke-CompatibilityProbe 'sphinx-version' $docPython @('-I', '-m', 'sphinx', '--version') $folder
+            $result.probes.documentation = Invoke-CompatibilityProbe 'documentation' $docPython @(
+                '-I', '-m', 'sphinx', '-b', 'dummy', '-j', '2', (Join-Path $source 'Doc'), (Join-Path $testRoot 'docs')) $folder
+            if (@($result.probes.Values | Where-Object { $_.exitCode -ne 0 }).Count -gt 0) {
+                throw 'One or more compatibility probes failed.'
+            }
+            $result.status = 'passed'
+        } catch {
+            $result.error = $_.Exception.Message
+        } finally {
+            Remove-Item -LiteralPath $testRoot -Recurse -Force
+        }
+        Write-Host "Python $version compatibility: $($result.status). Logs: $folder"
+    }
+    if (@($results | Where-Object status -ne 'passed').Count -gt 0) { throw 'Bootstrap compatibility checks failed. See the per-release logs.' }
 }
 
 try {
@@ -206,54 +251,55 @@ try {
     foreach ($target in 'x64', 'x86', 'arm64') {
         if (-not (Test-Path (Join-Path $tools "bin\Hostx64\$target\cl.exe"))) { throw "Compiler for $target is missing." }
     }
+    if (-not (Test-Path (Join-Path $tools 'lib\arm64ec\chkstk_arm64ec.obj'))) { throw 'MSVC ARM64EC support files are missing.' }
+    $probeSource = Join-Path $temp 'arm64ec.c'
+    $probeObject = Join-Path $temp 'arm64ec.obj'
+    Set-Content -LiteralPath $probeSource -Encoding ASCII -Value 'int psub_arm64ec_probe(void) { return 0; }'
+    $armCompiler = Join-Path $tools 'bin\Hostx64\arm64\cl.exe'
+    $evidence.arm64ec = Invoke-CompatibilityProbe 'arm64ec-compile' $armCompiler @(
+        '/nologo', '/c', '/arm64EC', "/Fo$probeObject", $probeSource) $log
+    if ($evidence.arm64ec.exitCode -ne 0 -or -not (Test-Path -LiteralPath $probeObject)) {
+        throw 'MSVC could not compile an ARM64EC smoke-test object.'
+    }
+    $machine = [BitConverter]::ToUInt16([IO.File]::ReadAllBytes($probeObject), 0)
+    if ($machine -ne 0xA641) { throw 'The smoke-test object is not ARM64EC.' }
+    $evidence.arm64ec.machine = 'A641'
     $evidence.msvc = $env:VCToolsVersion
     $evidence.msbuild = (& MSBuild.exe -nologo -version | Select-Object -Last 1)
     if ($LASTEXITCODE -ne 0) { throw 'MSBuild version check failed.' }
     $evidence.psubDiscovery = 'Visual Studio, vcvars64, and requested SDK verified'
 
     if ($Stage -eq 'All') {
-        $package = Get-VerifiedArtifact $bootstrap.package
-        $pythonRoot = Join-Path $root ("bootstrap\python-" + $bootstrap.version)
-        $python = Join-Path $pythonRoot $bootstrap.pythonRelativePath
+        $package = Get-VerifiedArtifact $manifest.python.installer
+        $pythonRoot = Join-Path $env:ProgramFiles $manifest.python.directory
+        $python = Join-Path $pythonRoot 'python.exe'
         if (Test-IsWindowsAppsPythonAlias -Path $python) { throw 'Bootstrap path resolves to an unsupported Windows Apps alias.' }
         if (Test-Path -LiteralPath $python) {
             Test-BootstrapPython $python
             $actions.Add(@{ name = 'Python'; action = 'already-compliant' })
         } else {
-            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $pythonRoot) | Out-Null
-            if ($bootstrap.kind -eq 'archive') {
-                if (Test-Path -LiteralPath $pythonRoot) { throw 'Bootstrap destination already exists. Inspect it before retrying.' }
-                $staged = Join-Path $temp 'python-archive'
-                New-Item -ItemType Directory -Path $staged | Out-Null
-                & $tar -xf $package -C $staged
-                $actions.Add(@{ name = 'Python'; action = 'extract'; exitCode = $LASTEXITCODE })
-                if ($LASTEXITCODE -ne 0) { throw 'Bootstrap Python extraction failed.' }
-                Test-BootstrapPython (Join-Path $staged $bootstrap.pythonRelativePath)
-                Move-Item -LiteralPath $staged -Destination $pythonRoot
-            } else {
-                $installArgs = @($bootstrap.arguments | ForEach-Object { $_.Replace('{InstallRoot}', $pythonRoot) })
-                if ($bootstrap.kind -eq 'msi') {
-                    $msiLog = Join-Path $log 'python-install.log'
-                    Invoke-Installer 'Python' (Join-Path $env:WINDIR 'System32\msiexec.exe') (
-                        @('/i', ('"{0}"' -f $package), '/qn', '/norestart', '/l*v', ('"{0}"' -f $msiLog)) + $installArgs)
-                } else {
-                    Invoke-Installer 'Python' $package $installArgs
-                }
-                Test-BootstrapPython $python
-            }
+            Invoke-Installer 'Python' $package @('/quiet', '/norestart',
+                ('/log "{0}"' -f (Join-Path $log 'python-install.log')),
+                'InstallAllUsers=1', ('TargetDir="{0}"' -f $pythonRoot),
+                'Include_pip=1', 'Include_launcher=0', 'Include_test=0', 'Include_doc=0', 'Include_tcltk=0', 'PrependPath=0')
+            Test-BootstrapPython $python
         }
         $probe = Join-Path $temp 'venv-probe'
         & $python -B -I -m venv $probe
         if ($LASTEXITCODE -ne 0) { throw 'Bootstrap Python could not create a documentation venv.' }
         $evidence.venvPip = (& (Join-Path $probe 'Scripts\python.exe') -I -m pip --version)
         if ($LASTEXITCODE -ne 0) { throw 'pip failed inside the venv.' }
+        $tls = 'import ssl, urllib.request; ctx=ssl.create_default_context(); assert ctx.check_hostname and ctx.verify_mode==ssl.CERT_REQUIRED; print(urllib.request.urlopen(urllib.request.Request(''https://www.python.org/'',method=''HEAD''),context=ctx,timeout=20).status)'
+        $evidence.tlsStatus = (& (Join-Path $probe 'Scripts\python.exe') -I -c $tls)
+        if ($LASTEXITCODE -ne 0 -or $evidence.tlsStatus -ne '200') { throw 'Verified HTTPS to python.org failed in the venv.' }
         Remove-Item -LiteralPath $probe -Recurse -Force
         $evidence.bootstrapPython = @{
             path = $python
-            version = $bootstrap.version
+            version = $manifest.python.version
             architecture = 'x64'
             sha256 = (Get-FileHash -LiteralPath $python -Algorithm SHA256).Hash
         }
+        if ($TestCompatibility) { Test-ReleaseCompatibility $python $tar }
     }
 
     $evidence.status = 'passed'
