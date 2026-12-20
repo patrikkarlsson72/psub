@@ -2,7 +2,9 @@
 
 ## Status
 
-PSUB0-A and PSUB0-B are complete on development branch `codex/psub-modernization`, based on reviewed main commit `41122ce2ce37478a8517015539cf121659e80a4f`. PSUB1-A, the four PSUB1-B1 acceptance checks, and PSUB1-B2 are approved. PSUB1-C1 static artifact validation is approved. PSUB1-C2 installer validation is complete and awaiting technical review.
+PSUB0-A and PSUB0-B are complete on development branch `codex/psub-modernization`, based on reviewed main commit `41122ce2ce37478a8517015539cf121659e80a4f`. **PSUB1 is closed.** The baseline, provisioning, static artifact validation and PSUB1-C2 installer validation have been approved.
+
+The [PSUB2 implementation plan](documentation/PSUB2-IMPLEMENTATION-PLAN.md) is awaiting review. It prioritizes unattended execution, reliable exit codes, source and artifact validation, shared CLI/GUI version handling and standard Python 3.13 x64 qualification. The qualification baseline retains Python.org Python `3.14.10` x64 as bootstrap.
 
 The [PSUB0 technical audit](documentation/PSUB0-TECHNICAL-AUDIT.md) is the baseline for review. It includes the audited checkout and commit, complete Windows build flow, prioritized findings, execution options, proposed regression tests, and decisions still needed. Enterprise deployment qualification and hosted-runner capacity measurements are pending.
 
@@ -18,7 +20,7 @@ The [PSUB1-C2 results](documentation/PSUB1-C2-RESULTS.md) record checksum verifi
 
 - The existing PowerShell CLI drives CPython's Windows compiler and packaging steps. The PowerShell operator UI launches the same CLI. The public landing page has its own build and test path.
 - Resolve the two P0 findings before promoting automated release output. Bind the verified archive to the source actually built, and require a complete artifact set produced by the current run.
-- Use the PSUB1-C1 measurements and evidence to assess hosted automation and Python 3.13 qualification after technical review.
+- Use the PSUB1-C1 measurements and the proposed PSUB2 review gates to qualify unattended builds before selecting a hosted runner.
 - The technical review needs the enterprise artifact and signing policy, upgrade and target Windows requirements, approved egress and package sources, and the scope of legacy 3.10 support. [Audit open questions](documentation/PSUB0-TECHNICAL-AUDIT.md#open-questions-and-blockers)
 
 Use the [release runbook](documentation/release_runbook.md), [secure build checklist](documentation/secure_build_checklist.md), and [PSUB release-ops skill](skills/psub-release-ops/SKILL.md) when planning authorized Windows qualification.
@@ -27,7 +29,7 @@ Use the [release runbook](documentation/release_runbook.md), [secure build check
 
 **Standalone MSI installer** — Assess a separately distributable MSI for enterprise deployment. Define the installable scope, version and upgrade identity, silent installation and removal behavior, signing, and dependencies on the existing CPython bundle or component MSIs. Schedule this after the release artifact contract is agreed. This item is pending scope and approval.
 
-**Bootstrap and target support** — Add support for official Python.org Windows bootstrap binaries with flexible, validated version selection shared by the CLI and local UI. Qualify bootstraps against each target's helpers, documentation, and end-to-end release build. Add support for Python 3.13 security release builds.
+**Bootstrap and target support** — The PSUB2 proposal covers shared, validated CLI/GUI version handling and standard Python 3.13 x64. Qualify future bootstrap updates against each target's helpers, documentation, and end-to-end release build.
 
 **Reference build repeatability** — Capture the native PowerShell child exit code reliably in unattended runs. Keep documentation helper dependencies inside the documentation venv and record the versions actually used. Bind the verified archive digest to the extracted source in Build Evidence and automatically check the current run's complete artifact inventory, including external MSI payloads referenced by the installer. [PSUB1-C1 review notes](documentation/PSUB1-C1-RESULTS.md#technical-review-notes)
 
