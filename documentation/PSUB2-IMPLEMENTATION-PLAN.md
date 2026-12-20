@@ -1,6 +1,6 @@
 # PSUB2 — Unattended builds and Python 3.13
 
-**Status** · Approved. PSUB2-A covers step 1 and its applicable review gates. [PSUB2-A results](PSUB2-A-RESULTS.md)
+**Status** · Approved. PSUB2-A (step 1) is approved. PSUB2-B implements step 2 and is ready for review. [PSUB2-A results](PSUB2-A-RESULTS.md) · [PSUB2-B results](PSUB2-B-RESULTS.md)
 
 ## Baseline and scope
 
@@ -16,7 +16,7 @@ Keep the existing PowerShell CLI and GUI, build stages, and working entry points
 ## Review gates
 
 - **Execution and evidence.** Test success, native nonzero exit, MSI failure text with exit `0`, timeout, interrupted GUI child and missing status. Exercise digest mismatch, stale output, missing payload, ZIP mismatch and evidence-write failure. A failed run must leave logs available and no release marked complete.
-- **Preservation.** Rerun the verified 3.12.16 x64 build and compare artifact types, metadata and installer behavior with PSUB1. Check CLI/GUI version decisions agree and exercise existing 3.11 HTML and legacy 3.10 CHM paths when their prerequisites are available. Confirm that documentation steps leave machine-wide bootstrap packages intact.
+- **Preservation.** Rerun the verified 3.12.16 x64 build and compare artifact types, metadata and installer behavior with PSUB1. Check CLI/GUI version decisions agree and exercise the existing 3.11 HTML path. Python 3.10 is end-of-life. Its legacy manual CHM path is outside mandatory qualification. [Python version status](https://devguide.python.org/versions/) Confirm that documentation steps leave machine-wide bootstrap packages intact.
 - **3.13 readiness.** Require the same unattended build and disposable-guest checks for standard 3.13 x64. Record elapsed time, peak disk use and the actual toolchain for both reference runs. [Audit regression cases](PSUB0-TECHNICAL-AUDIT.md#proposed-regression-tests)
 
 Hosted runner selection, the manual GitHub Actions workflow, the release operator guide, standalone MSI, signing and publication remain backlog items. Build and release approval stay separate. [Handover backlog](../HANDOVER.md#future-backlog)

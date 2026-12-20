@@ -4,7 +4,7 @@
 
 PSUB0-A and PSUB0-B are complete on development branch `codex/psub-modernization`, based on reviewed main commit `41122ce2ce37478a8517015539cf121659e80a4f`. **PSUB1 is closed.** The baseline, provisioning, static artifact validation and PSUB1-C2 installer validation have been approved.
 
-The [PSUB2 implementation plan](documentation/PSUB2-IMPLEMENTATION-PLAN.md) is approved. PSUB2-A implements step 1 and is ready for review with its [execution and qualification results](documentation/PSUB2-A-RESULTS.md). The qualification baseline uses Python.org Python `3.14.10` x64 as bootstrap. Source and artifact validation, shared version handling and standard Python 3.13 qualification are subsequent steps.
+The [PSUB2 implementation plan](documentation/PSUB2-IMPLEMENTATION-PLAN.md) is approved. [PSUB2-A](documentation/PSUB2-A-RESULTS.md) is approved. [PSUB2-B](documentation/PSUB2-B-RESULTS.md) implements verified archive intake and staged artifact validation and is ready for review. The qualification baseline uses Python.org Python `3.14.10` x64 as bootstrap. Shared CLI/GUI version handling and standard Python 3.13 qualification are later steps. Python 3.10 is legacy/EOL and outside mandatory qualification. [Python version status](https://devguide.python.org/versions/)
 
 The [PSUB0 technical audit](documentation/PSUB0-TECHNICAL-AUDIT.md) is the baseline for review. It includes the audited checkout and commit, complete Windows build flow, prioritized findings, execution options, proposed regression tests, and decisions still needed. Enterprise deployment qualification and hosted-runner capacity measurements are pending.
 
@@ -19,9 +19,9 @@ The [PSUB1-C2 results](documentation/PSUB1-C2-RESULTS.md) record checksum verifi
 ## Architecture and review priorities
 
 - The existing PowerShell CLI drives CPython's Windows compiler and packaging steps. The PowerShell operator UI launches the same CLI. The public landing page has its own build and test path.
-- Resolve the two P0 findings before promoting automated release output. Bind the verified archive to the source actually built, and require a complete artifact set produced by the current run.
+- Review the PSUB2-B verification gates for the two P0 findings before promoting automated release output.
 - Use the PSUB1-C1 measurements and the proposed PSUB2 review gates to qualify unattended builds before selecting a hosted runner.
-- The technical review needs the enterprise artifact and signing policy, upgrade and target Windows requirements, approved egress and package sources, and the scope of legacy 3.10 support. [Audit open questions](documentation/PSUB0-TECHNICAL-AUDIT.md#open-questions-and-blockers)
+- The technical review needs the enterprise artifact and signing policy, upgrade and target Windows requirements, and approved egress and package sources. [Audit open questions](documentation/PSUB0-TECHNICAL-AUDIT.md#open-questions-and-blockers)
 
 Use the [release runbook](documentation/release_runbook.md), [secure build checklist](documentation/secure_build_checklist.md), and [PSUB release-ops skill](skills/psub-release-ops/SKILL.md) when planning authorized Windows qualification.
 
@@ -31,6 +31,6 @@ Use the [release runbook](documentation/release_runbook.md), [secure build check
 
 **Bootstrap and target support** — The PSUB2 proposal covers shared, validated CLI/GUI version handling and standard Python 3.13 x64. Qualify future bootstrap updates against each target's helpers, documentation, and end-to-end release build.
 
-**Reference build repeatability** — Bind the verified archive digest to the extracted source in Build Evidence and automatically check the current run's complete artifact inventory, including external MSI payloads referenced by the installer. [PSUB2 implementation plan](documentation/PSUB2-IMPLEMENTATION-PLAN.md#implementation-order)
+**Windows qualification** — Exercise the PSUB2-B workflow on a fresh authorized 3.12.16 reference build to verify the Windows MSI metadata and WiX steps end to end. [PSUB2-B results](documentation/PSUB2-B-RESULTS.md)
 
 **Release operator workflow** — Add a manually triggered GitHub Actions workflow. An authorized colleague should be able to initiate and retrieve a validated build independently, with no more than five minutes of active operator effort. Publish an English `RELEASE-OPERATOR-GUIDE.md`. Require separate approval to build and to release the validated artifacts.

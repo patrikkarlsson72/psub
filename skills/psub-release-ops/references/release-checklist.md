@@ -2,7 +2,7 @@
 
 ## 1. Confirm release target
 
-- Confirm requested minor line: `3.10`, `3.11`, or `3.12`.
+- Confirm requested minor line. Python 3.10 is legacy/EOL and follows the manual source-directory workflow.
 - Check latest patch version on python.org.
 - Confirm if release is source-only or includes binaries.
 
@@ -19,15 +19,10 @@
 - Verify signature if GPG and keys are available.
 - Stop immediately on mismatch.
 
-## 4. Extract and validate layout
+## 4. Select source intake
 
-- Extract under `C:\src\Python-<version>\`.
-- Confirm source root exists at:
-- `C:\src\Python-<version>\Python-<version>`
-- Confirm required paths:
-- `PCbuild`
-- `Tools\msi`
-- `Doc\requirements.txt`
+- For an unattended build, keep the archive and its independently obtained expected SHA-256. PSUB verifies and extracts its own copy.
+- For a manual build, extract into a clean folder and confirm the presence of `PCbuild`, `Tools\msi` and `Doc\requirements.txt`.
 
 ## 5. Preflight before build
 
@@ -38,15 +33,13 @@
 
 ## 6. Build
 
-- Run:
-`.\Script\Build-PythonRelease.ps1 -SourcePath "C:\src\Python-<version>\Python-<version>"`
-- Capture log path from output.
+- Run the selected [Windows build workflow](../../../documentation/release_runbook.md).
+- Keep the raw child exit code, terminal receipt and log.
 
 ## 7. Validate outputs
 
-- Confirm `PCbuild\amd64\en-us` exists under source root.
-- Confirm expected installers and embedded zip exist.
-- Confirm release folder + zip under configured `ReleaseRoot`.
+- For unattended builds, confirm that the matching success receipt identifies the promoted ZIP and artifact directory.
+- Review installer and payload validation from Build Evidence. Inspect the release inventory separately for manual builds.
 
 ## 8. Record evidence
 

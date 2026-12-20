@@ -1,13 +1,13 @@
 # PSUB - Python Security Update Builder
 
-PSUB is a PowerShell toolkit for building Python 3.10, 3.11, and 3.12 security releases on Windows. It provides a command-line build script and a simple local web UI for running builds with the required Windows toolchain.
+PSUB is a PowerShell toolkit for building CPython releases on Windows. It provides a command-line build script and a simple local web UI for running builds with the required Windows toolchain.
 
 This repository is organized as a practical build tool first. The README is intentionally short and focused on getting started quickly.
 
 ## Quick Overview
 
 - Windows-based toolkit for Python security release builds
-- Supports Python `3.10`, `3.11`, and `3.12`
+- Verifies source archives and stages validated releases in unattended mode
 - Includes both a CLI workflow and a local web UI
 
 ## Required Project Layout
@@ -37,6 +37,8 @@ Before starting a build, make sure the machine has:
 For the full checklist and setup details, see [documentation/prerequisites_overview.md](documentation/prerequisites_overview.md).
 
 ## Quick Start
+
+For a validated archive build, use the [unattended workflow](documentation/release_runbook.md#unattended-windows-powershell-51-build). For a manual build from an extracted tree, use the steps below.
 
 ### 1. Prepare CPython source
 
@@ -89,13 +91,13 @@ You can still run it manually when needed:
 .\Script\Capture-BuildEvidence.ps1 -SourcePath "C:\src\Python-3.11.14\Python-3.11.14" -ReleaseRoot "C:\python-releases"
 ```
 
-This collects build metadata, `pip freeze`, SHA256 checksums for the release artifacts, and a presentation-friendly `summary.html` report inside the evidence bundle. To disable the automatic step for a specific run, use `-CaptureEvidence $false`.
+This collects build metadata, `pip freeze`, SHA256 checksums for the release artifacts, and a presentation-friendly `summary.html` report inside the evidence bundle. For a manual run, use `-CaptureEvidence $false` to skip automatic capture. Unattended runs require Build Evidence.
 
-## Supported Python Versions
+## Target versions
 
-- Python 3.10.x
-- Python 3.11.x
-- Python 3.12.x
+- Python 3.11 and 3.12 use the existing Windows x64 build paths.
+- Standard Python 3.13 x64 qualification is scheduled for PSUB2 step 4.
+- Python 3.10 is legacy/EOL. The manual source-directory workflow remains available and 3.10 is outside mandatory qualification. [Python version status](https://devguide.python.org/versions/)
 
 ## License
 

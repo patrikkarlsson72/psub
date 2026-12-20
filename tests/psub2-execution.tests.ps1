@@ -3,7 +3,8 @@
 param(
     [Parameter(Mandatory = $true)][string]$BootstrapPython,
     [Parameter(Mandatory = $true)][string]$PreparedDocVenv,
-    [Parameter(Mandatory = $true)][string]$TestRoot
+    [Parameter(Mandatory = $true)][string]$TestRoot,
+    [switch]$IncludeLegacy
 )
 
 $ErrorActionPreference = 'Stop'
@@ -81,10 +82,13 @@ exit /b 0
 function Invoke-Fixture {
     param([hashtable]$Fixture, [int]$Timeout = 120)
 
-    & $windowsPowerShell -NoProfile -NonInteractive -File $cli -Unattended `
-        -SourcePath $Fixture.Source -BootstrapPython $BootstrapPython -ReleaseRoot (Join-Path $Fixture.Run 'release') `
-        -LogPath $Fixture.Log -BuildId $Fixture.Name -StageTimeoutSeconds $Timeout |
-        ForEach-Object { Write-Host $_ }
+    # These batch stand-ins exercise the manual source-directory entry point.
+    # The archive and publication checks are covered separately.
+    $values = @($cli, $Fixture.Source, $BootstrapPython, (Join-Path $Fixture.Run 'release'), $Fixture.Log, $Fixture.Name)
+    $quoted = $values | ForEach-Object { "'{0}'" -f ($_ -replace "'", "''") }
+    $command = ('& {0} -SourcePath {1} -BootstrapPython {2} -ReleaseRoot {3} -LogPath {4} ' +
+        '-BuildId {5} -StageTimeoutSeconds {6} -FailOnEvidenceError $true; exit $LASTEXITCODE') -f ($quoted + $Timeout)
+    & $windowsPowerShell -NoProfile -NonInteractive -Command $command | ForEach-Object { Write-Host $_ }
     $exitCode = $LASTEXITCODE
     $receipt = Get-Content -LiteralPath "$($Fixture.Log).result.json" -Raw | ConvertFrom-Json
     Assert-Equal $receipt.exitCode $exitCode "$($Fixture.Name) child exit"
@@ -103,8 +107,10 @@ Assert-Result (Invoke-Fixture $pass) 'success' 'complete' $null
 $inventory = Get-ChildItem -LiteralPath (Join-Path $pass.Run 'release') -Filter 'pip-freeze.txt' -Recurse
 if (-not ($inventory | Select-String -Pattern '^Sphinx==')) { throw 'Sphinx version missing from evidence.' }
 
-$legacy = New-Fixture -Name 'chm-success' -Minor 10 -ExternalBody 'exit /b 0' -MsiBody 'exit /b 0'
-Assert-Result (Invoke-Fixture $legacy) 'success' 'complete' $null
+if ($IncludeLegacy) {
+    $legacy = New-Fixture -Name 'chm-success' -Minor 10 -ExternalBody 'exit /b 0' -MsiBody 'exit /b 0'
+    Assert-Result (Invoke-Fixture $legacy) 'success' 'complete' $null
+}
 
 $native = New-Fixture -Name 'native-failure' -Minor 11 -ExternalBody ('echo native stdout' + "`r`n" + 'echo native stderr 1>&2' + "`r`n" + 'exit /b 37') -MsiBody 'exit /b 0'
 Assert-Result (Invoke-Fixture $native) 'failed' 'pcbuild-externals' 37

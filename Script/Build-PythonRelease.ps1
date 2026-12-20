@@ -33,8 +33,11 @@ param(
     # When true, evidence capture errors fail the overall build
     [bool]$FailOnEvidenceError = $false,
 
-    # Require explicit source and bootstrap inputs and successful evidence capture
+    # Require verified archive intake, output validation and Build Evidence
     [switch]$Unattended,
+
+    [string]$ArchivePath = "",
+    [string]$ExpectedSha256 = "",
 
     # Terminal JSON receipt. Defaults to <LogPath>.result.json
     [string]$StatusPath = "",
@@ -53,6 +56,9 @@ $script:NativeExitCode = $null
 $script:NativeCommandIndex = 0
 $script:FailureKind = $null
 $script:TerminalWritten = $false
+$isolatedEnvironment = @{}
+$publishedDirectory = $null
+$releaseCommitted = $false
 
 function Write-Log {
     param(
@@ -129,6 +135,8 @@ function Write-BuildResult {
         failureKind = $script:FailureKind
         message = $Message
         logPath = $script:LogPath
+        releaseDirectory = if ($Result -eq "success") { $ReleaseDir } else { $null }
+        releaseZip = if ($Result -eq "success") { $zipPath } else { $null }
         durationSeconds = [int]((Get-Date) - $script:BuildStart).TotalSeconds
     } | ConvertTo-Json -Compress
 
@@ -624,6 +632,44 @@ function New-BuildReleaseDocumentation {
     return $docOutputPath
 }
 
+function Invoke-ReleaseValidation {
+    param([string[]]$Arguments)
+
+    $validator = Join-Path $PSScriptRoot "psub_validation.py"
+    $result = Invoke-Cmd -Command $BootstrapPython -Arguments (@("-I", "-B", $validator) + $Arguments) -AllowNonzero
+    if ($result.ExitCode -ne 0) {
+        $reason = (Get-Content -LiteralPath $result.StderrPath -Raw | Out-String).Trim()
+        throw "Release validation failed (exit $($result.ExitCode)). $reason"
+    }
+    return $result
+}
+
+function Test-WindowsInstallerMetadata {
+    param([string]$StageDir, [string]$TargetVersion)
+
+    $parts = $TargetVersion.Split('.')
+    $installerVersion = "{0}.{1}.{2}.0" -f $parts[0], $parts[1], (([int]$parts[2] * 1000) + 150)
+    $bundle = Get-Item -LiteralPath (Join-Path $StageDir "python-$TargetVersion-amd64.exe")
+    if ($bundle.VersionInfo.ProductVersion -ne $installerVersion -or
+        $bundle.VersionInfo.FileVersion -ne $installerVersion) {
+        throw "Unexpected bundle version: '$($bundle.FullName)'."
+    }
+
+    $installer = New-Object -ComObject WindowsInstaller.Installer
+    foreach ($file in (Get-ChildItem -LiteralPath $StageDir -File -Filter "*.msi")) {
+        $database = $installer.OpenDatabase($file.FullName, 0)
+        $view = $database.OpenView("SELECT ``Value`` FROM ``Property`` WHERE ``Property`` = 'ProductVersion'")
+        $null = $view.Execute()
+        $record = $view.Fetch()
+        $productVersion = if ($record) { $record.StringData(1) }
+        $template = $database.SummaryInformation(0).Property(7)
+        $null = $view.Close()
+        if ($productVersion -ne $installerVersion -or $template -notmatch '^x64;') {
+            throw "Unexpected MSI product version or architecture: '$($file.FullName)'."
+        }
+    }
+}
+
 function Invoke-BuildEvidenceCapture {
     Set-BuildStage "evidence" "Capturing build evidence..."
     $evidenceScript = Join-Path $PSScriptRoot "Capture-BuildEvidence.ps1"
@@ -634,13 +680,20 @@ function Invoke-BuildEvidenceCapture {
             "-BootstrapPython", $BootstrapPython, "-VenvName", $VenvName
         )
         if ($Unattended -or $FailOnEvidenceError) { $arguments += "-RequireDocumentationVersions" }
+        if ($Unattended) {
+            $arguments += @(
+                "-ReleaseZip", $zipPath, "-PublishedReleaseDir", (Join-Path $finalReleaseDir "artifacts"),
+                "-SourceVerificationPath", $sourceVerificationPath, "-ArtifactValidationPath", $artifactValidationPath
+            )
+        }
         $windowsPowerShell = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
         Invoke-Cmd -Command $windowsPowerShell -Arguments $arguments | Out-Null
         $evidenceDirectory = Join-Path $ReleaseDir "_evidence"
         foreach ($name in @("build-metadata.json", "pip-freeze.txt", "artifact-sha256.txt", "summary.txt", "summary.html")) {
             $path = Join-Path $evidenceDirectory $name
-            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-                throw "Build evidence file is missing: '$path'."
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or
+                ($Unattended -and (Get-Item -LiteralPath $path).Length -eq 0)) {
+                throw "Build evidence file is missing or empty: '$path'."
             }
         }
         Write-Ok "Build evidence captured: $evidenceDirectory"
@@ -666,38 +719,51 @@ try {
     Add-Content -LiteralPath $script:LogPath -Value "Starting PSUB build $BuildId" -Encoding UTF8
     Write-Info "Terminal result: $StatusPath"
 
-    if ($Unattended) {
-        if (-not $PSBoundParameters.ContainsKey("SourcePath") -or -not $PSBoundParameters.ContainsKey("BootstrapPython")) {
-            throw "Unattended builds require explicit SourcePath and BootstrapPython."
-        }
-        if (-not $CaptureEvidence) { throw "Unattended builds require evidence capture." }
+    if ($Unattended -and ($PSBoundParameters.ContainsKey("SourcePath") -or
+        -not $PSBoundParameters.ContainsKey("BootstrapPython") -or -not $ArchivePath -or -not $ExpectedSha256)) {
+        throw "Unattended builds require ArchivePath, ExpectedSha256 and explicit BootstrapPython. SourcePath is for manual builds."
     }
+    if ($Unattended -and -not $CaptureEvidence) { throw "Unattended builds require evidence capture." }
+    if (-not $Unattended -and ($ArchivePath -or $ExpectedSha256)) { throw "Archive inputs require -Unattended." }
 
-    # --- Resolve paths -----------------------------------------------------------
-
-    if ([string]::IsNullOrWhiteSpace($SourcePath)) {
-        $errorMsg = "SourcePath parameter is required but was null or empty"
-        Write-Err $errorMsg
-        throw $errorMsg
-    }
-
-    if (-not (Test-Path -LiteralPath $SourcePath -PathType Container)) {
-        $errorMsg = "SourcePath does not exist: '$SourcePath'"
-        Write-Err $errorMsg
-        throw $errorMsg
-    }
-
-    try {
-        $SourcePath = (Resolve-Path -LiteralPath $SourcePath).ProviderPath
-    } catch {
-        $errorMsg = "Failed to resolve SourcePath: '$SourcePath'. Error: $($_.Exception.Message)"
-        Write-Err $errorMsg
-        throw $errorMsg
-    }
     if ([string]::IsNullOrWhiteSpace($ReleaseRoot)) {
         throw "ReleaseRoot must be a filesystem path."
     }
     $ReleaseRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ReleaseRoot)
+    if (-not (Test-Path -LiteralPath $BootstrapPython -PathType Leaf) -or
+        (Test-IsWindowsAppsPythonAlias -Path $BootstrapPython)) {
+        throw "Use a real bootstrap Python executable. Path: '$BootstrapPython'."
+    }
+    $BootstrapPython = (Resolve-Path -LiteralPath $BootstrapPython).ProviderPath
+    if (Test-IsWindowsAppsPythonAlias -Path $BootstrapPython) { throw "WindowsApps bootstrap aliases are unsupported." }
+
+    if ($Unattended) {
+        Set-BuildStage "source-intake" "Verifying and extracting the source archive..."
+        $ArchivePath = (Resolve-Path -LiteralPath $ArchivePath).ProviderPath
+        $runKey = [guid]::NewGuid().ToString("N")
+        $workRoot = Join-Path $ReleaseRoot ".psub-work"
+        foreach ($path in @($ReleaseRoot, $workRoot)) {
+            [IO.Directory]::CreateDirectory($path) | Out-Null
+            if ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw "Use an ordinary workspace and release directory: '$path'."
+            }
+        }
+        $workspace = Join-Path $workRoot $runKey
+        Write-Info "Run workspace: $workspace"
+        $intake = Invoke-ReleaseValidation -Arguments @("intake", $ArchivePath, $ExpectedSha256, $workspace, $VenvName)
+        $source = Get-Content -LiteralPath $intake.StdoutPath -Raw | ConvertFrom-Json
+        $SourcePath = $source.sourcePath
+        $sourceVerificationPath = Join-Path $workspace "source-verification.json"
+        $source | Add-Member -NotePropertyName buildId -NotePropertyValue $BuildId
+        $source | Add-Member -NotePropertyName runKey -NotePropertyValue $runKey
+        $source | ConvertTo-Json | Set-Content -LiteralPath $sourceVerificationPath -Encoding UTF8
+        Write-Info "Source SHA-256 verified: $($source.actualSha256)"
+    } else {
+        if (-not (Test-Path -LiteralPath $SourcePath -PathType Container)) {
+            throw "SourcePath directory does not exist: '$SourcePath'."
+        }
+        $SourcePath = (Resolve-Path -LiteralPath $SourcePath).ProviderPath
+    }
 
     $PcbuildPath = Join-Path $SourcePath "PCbuild"
     $MsiToolsPath = Join-Path $SourcePath "Tools\msi"
@@ -713,24 +779,11 @@ try {
         Write-Err $errorMsg
         throw $errorMsg
     }
-    if (-not (Test-Path -LiteralPath $BootstrapPython -PathType Leaf)) {
-        $errorMsg = "Bootstrap Python not found at '$BootstrapPython'"
-        Write-Err $errorMsg
-        throw $errorMsg
-    }
-    if (Test-IsWindowsAppsPythonAlias -Path $BootstrapPython) {
-        $errorMsg = "Bootstrap Python path '$BootstrapPython' points to the WindowsApps alias. Install Python 3.12 or 3.10 from python.org and use the real python.exe path."
-        Write-Err $errorMsg
-        throw $errorMsg
-    }
-    if (-not (Test-Path $VenvPath)) {
-        $errorMsg = "Venv '$VenvName' not found at '$VenvPath' (create it with: python -m venv $VenvName)"
-        Write-Err $errorMsg
-        throw $errorMsg
+    if (-not $Unattended -and -not (Test-Path $VenvPath)) {
+        throw "Venv '$VenvName' not found at '$VenvPath' (create it with: python -m venv $VenvName)"
     }
 
     Set-BuildStage "visual-studio" "Initializing Visual Studio build environment..."
-    $BootstrapPython = (Resolve-Path -LiteralPath $BootstrapPython).ProviderPath
     $visualStudioInstall = Find-VisualStudioInstallation
     if (-not $visualStudioInstall) {
         $errorMsg = "Visual Studio 2019/2022 with C++ build tools was not found. Install Visual Studio 2022 Professional (recommended) or a supported 2019/2022 edition with the Desktop development with C++ workload."
@@ -739,6 +792,17 @@ try {
     }
 
     Import-VisualStudioEnvironment -Install $visualStudioInstall
+
+    if ($Unattended) {
+        $temporaryDirectory = Join-Path $workspace "temp"
+        [IO.Directory]::CreateDirectory($temporaryDirectory) | Out-Null
+        foreach ($name in @("TEMP", "TMP", "Py_OutDir", "PCBUILD", "EXTERNALS_DIR", "NUGET", "WIX_TEMP",
+                           "OUTDIR", "BUILDDIR", "PY_MISC_NEWS_DIR")) {
+            $isolatedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, "Process")
+            $value = if ($name -in @("TEMP", "TMP")) { $temporaryDirectory } else { $null }
+            [Environment]::SetEnvironmentVariable($name, $value, "Process")
+        }
+    }
 
     $resolvedWinSdkVersion = Resolve-WindowsSdkVersion -RequestedVersion $WinSdkVersion
     if ($resolvedWinSdkVersion -ne $WinSdkVersion) {
@@ -806,6 +870,10 @@ try {
     }
     Write-Log -Level "META" -Message (($fingerprint | ConvertTo-Json -Compress))
 
+    if ($Unattended) {
+        Set-BuildStage "documentation-venv" "Creating a documentation venv for this run..."
+        Invoke-Cmd -Command $BootstrapPython -Arguments @("-I", "-m", "venv", $VenvPath) | Out-Null
+    }
     $VenvScriptsPath = Join-Path $VenvPath "Scripts"
     $VenvPythonPath = Join-Path $VenvScriptsPath "python.exe"
     if (-not (Test-Path -LiteralPath $VenvPythonPath -PathType Leaf)) {
@@ -873,6 +941,10 @@ try {
     # --- Step 4: Tools\msi\buildrelease.bat -x64 --------------------------------
 
     Set-BuildStage "msi" "Step 4/4: Building Windows installer..."
+    $OutDir = Join-Path $PcbuildPath "amd64\en-us"
+    if ($Unattended -and (Test-Path -LiteralPath $OutDir)) {
+        throw "Installer output already exists before packaging: '$OutDir'."
+    }
     $msiBuildResult = Invoke-Cmd -Command "$MsiToolsPath\buildrelease.bat" -Arguments @("-x64", "--skip-doc") -WorkingDirectory $SourcePath
     $msiFailure = Select-String -LiteralPath $msiBuildResult.StdoutPath, $msiBuildResult.StderrPath `
         -Pattern '^\s*Build FAILED\.', ':\s*error\s+[A-Z]{3}\d{4}\s*:' | Select-Object -First 1
@@ -896,69 +968,115 @@ try {
         throw $errorMsg
     }
 
-    $pythonVersion = ""
-    $versionCandidates = @(
-        (Join-Path $PcbuildPath "python.exe"),
-        (Join-Path $PcbuildPath "amd64\python.exe"),
-        (Join-Path $PcbuildPath "amd64\instrumented\python.exe")
-    )
+    if ($Unattended) {
+        $stamp = Get-Date -Format "yyyyMMdd_HHmmss"
+        $releaseName = "Python-$($source.version)_${stamp}_$runKey"
+        $finalReleaseDir = Join-Path $ReleaseRoot $releaseName
+        $stagingRoot = Join-Path $workspace "release"
+        [IO.Directory]::CreateDirectory($stagingRoot) | Out-Null
+        $ReleaseDir = Join-Path $stagingRoot "artifacts"
+        $zipPath = Join-Path $stagingRoot "$releaseName.zip"
+        Invoke-ReleaseValidation -Arguments @("stage", $OutDir, $ReleaseDir) | Out-Null
 
-    try {
-        foreach ($versionFile in $versionCandidates) {
-            if (-not (Test-Path $versionFile)) {
-                continue
-            }
-
-            $probe = Invoke-Cmd -Command $versionFile -Arguments @("-V") -AllowNonzero
-            $out = (Get-Content -LiteralPath $probe.StdoutPath -Raw | Out-String).Trim()
-            if ($probe.ExitCode -eq 0 -and $out) {
-                $pythonVersion = $out
-                break
-            }
+        Set-BuildStage "artifact-validation" "Checking the current runtime, packages and installer payloads..."
+        $runtime = Join-Path $PcbuildPath "amd64\python.exe"
+        Invoke-ReleaseValidation -Arguments @("packages", $ReleaseDir, $source.version, $runtime) | Out-Null
+        $probe = Invoke-Cmd -Command $runtime -Arguments @("-I", "-B", "-S", "-V")
+        $pythonVersion = (Get-Content -LiteralPath $probe.StdoutPath -Raw).Trim()
+        if ($pythonVersion -ne "Python $($source.version)") {
+            throw "Built runtime version '$pythonVersion' does not match the verified source."
         }
-    } catch {
-        if ($script:FailureKind -eq "timeout") { throw }
-        $pythonVersion = ""
-    }
-    $script:NativeExitCode = $null
+        Test-WindowsInstallerMetadata -StageDir $ReleaseDir -TargetVersion $source.version
+        $dark = Join-Path $SourcePath "externals\windows-installer\wix-314\dark.exe"
+        $bundle = Join-Path $ReleaseDir "python-$($source.version)-amd64.exe"
+        $burnDirectory = Join-Path $workspace "burn"
+        Invoke-Cmd -Command $dark -Arguments @("-nologo", $bundle, "-x", $burnDirectory, "-out", (Join-Path $workspace "bundle.wxs")) | Out-Null
+        $manifest = Join-Path $burnDirectory "UX\manifest.xml"
+        $payloadProbe = Invoke-ReleaseValidation -Arguments @("payloads", $ReleaseDir, $manifest)
+        $externalPayloads = @(Get-Content -LiteralPath $payloadProbe.StdoutPath -Raw | ConvertFrom-Json)
 
-    if (-not $pythonVersion) {
-        $sourceLeaf = Split-Path -Leaf $SourcePath
-        if ($sourceLeaf -match '^Python-(\d+\.\d+\.\d+)$') {
-            $pythonVersion = "Python $($matches[1])"
-        }
-    }
-
-    if (-not (Test-Path $ReleaseRoot)) {
-        New-Item -ItemType Directory -Path $ReleaseRoot | Out-Null
-    }
-
-    $stamp = Get-Date -Format "yyyyMMdd_HHmmss"
-    $releaseBaseName = if ($pythonVersion -match '^Python\s+(\d+\.\d+\.\d+)') {
-        "Python-$($matches[1])"
-    } else {
-        "PythonRelease"
-    }
-    $releaseName = "${releaseBaseName}_$stamp"
-    $ReleaseDir = Join-Path $ReleaseRoot $releaseName
-
-    New-Item -ItemType Directory -Path $ReleaseDir | Out-Null
-
-    Write-Info "Copying artefacts from '$OutDir' to '$ReleaseDir'..."
-    Copy-Item -Path (Join-Path $OutDir "*") -Destination $ReleaseDir -Recurse
-    Write-Ok "Artefacts copied."
-
-    # --- Optional: zip everything -----------------------------------------------
-
-    Set-BuildStage "zip" "Creating release ZIP..."
-    $zipPath = Join-Path $ReleaseRoot "$releaseName.zip"
-    Write-Info "Creating zip: $zipPath"
-    if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
-    Compress-Archive -Path (Join-Path $ReleaseDir "*") -DestinationPath $zipPath
-    Write-Ok "Zip created."
-
-    if ($CaptureEvidence) {
+        Set-BuildStage "zip" "Creating and verifying the release ZIP..."
+        Compress-Archive -LiteralPath @(Get-ChildItem -LiteralPath $ReleaseDir -File | ForEach-Object FullName) -DestinationPath $zipPath
+        $zipProbe = Invoke-ReleaseValidation -Arguments @("zip", $ReleaseDir, $zipPath)
+        $validation = Get-Content -LiteralPath $zipProbe.StdoutPath -Raw | ConvertFrom-Json
+        $validation | Add-Member -NotePropertyName externalPayloads -NotePropertyValue $externalPayloads
+        $validation | Add-Member -NotePropertyName targetVersion -NotePropertyValue $source.version
+        $validation | Add-Member -NotePropertyName architecture -NotePropertyValue "x64"
+        $validation | Add-Member -NotePropertyName runKey -NotePropertyValue $runKey
+        $artifactValidationPath = Join-Path $workspace "artifact-validation.json"
+        $validation | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $artifactValidationPath -Encoding UTF8
         Invoke-BuildEvidenceCapture
+
+        Set-BuildStage "promote" "Moving the validated release into place..."
+        [IO.Directory]::Move($stagingRoot, $finalReleaseDir)
+        $publishedDirectory = $finalReleaseDir
+        $ReleaseDir = Join-Path $finalReleaseDir "artifacts"
+        $zipPath = Join-Path $finalReleaseDir "$releaseName.zip"
+    } else {
+        $pythonVersion = ""
+        $versionCandidates = @(
+            (Join-Path $PcbuildPath "python.exe"),
+            (Join-Path $PcbuildPath "amd64\python.exe"),
+            (Join-Path $PcbuildPath "amd64\instrumented\python.exe")
+        )
+
+        try {
+            foreach ($versionFile in $versionCandidates) {
+                if (-not (Test-Path $versionFile)) {
+                    continue
+                }
+
+                $probe = Invoke-Cmd -Command $versionFile -Arguments @("-V") -AllowNonzero
+                $out = (Get-Content -LiteralPath $probe.StdoutPath -Raw | Out-String).Trim()
+                if ($probe.ExitCode -eq 0 -and $out) {
+                    $pythonVersion = $out
+                    break
+                }
+            }
+        } catch {
+            if ($script:FailureKind -eq "timeout") { throw }
+            $pythonVersion = ""
+        }
+        $script:NativeExitCode = $null
+
+        if (-not $pythonVersion) {
+            $sourceLeaf = Split-Path -Leaf $SourcePath
+            if ($sourceLeaf -match '^Python-(\d+\.\d+\.\d+)$') {
+                $pythonVersion = "Python $($matches[1])"
+            }
+        }
+
+        if (-not (Test-Path $ReleaseRoot)) {
+            New-Item -ItemType Directory -Path $ReleaseRoot | Out-Null
+        }
+
+        $stamp = Get-Date -Format "yyyyMMdd_HHmmss"
+        $releaseBaseName = if ($pythonVersion -match '^Python\s+(\d+\.\d+\.\d+)') {
+            "Python-$($matches[1])"
+        } else {
+            "PythonRelease"
+        }
+        $releaseName = "${releaseBaseName}_$stamp"
+        $ReleaseDir = Join-Path $ReleaseRoot $releaseName
+
+        New-Item -ItemType Directory -Path $ReleaseDir | Out-Null
+
+        Write-Info "Copying artefacts from '$OutDir' to '$ReleaseDir'..."
+        Copy-Item -Path (Join-Path $OutDir "*") -Destination $ReleaseDir -Recurse
+        Write-Ok "Artefacts copied."
+
+        # --- Optional: zip everything -----------------------------------------------
+
+        Set-BuildStage "zip" "Creating release ZIP..."
+        $zipPath = Join-Path $ReleaseRoot "$releaseName.zip"
+        Write-Info "Creating zip: $zipPath"
+        if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+        Compress-Archive -Path (Join-Path $ReleaseDir "*") -DestinationPath $zipPath
+        Write-Ok "Zip created."
+
+        if ($CaptureEvidence) {
+            Invoke-BuildEvidenceCapture
+        }
     }
 
     Write-Info "Release folder : $ReleaseDir"
@@ -968,6 +1086,7 @@ try {
     }
     Set-BuildStage "complete" "Recording build result..."
     Write-BuildResult -Result "success" -ExitCode 0 -Message "Build pipeline completed successfully."
+    $releaseCommitted = $true
     Write-Host "[ OK  ] Build pipeline completed successfully." -ForegroundColor Green
     exit 0
 } catch {
@@ -980,6 +1099,16 @@ try {
     Write-Err $message
     exit 1
 } finally {
+    foreach ($name in $isolatedEnvironment.Keys) {
+        [Environment]::SetEnvironmentVariable($name, $isolatedEnvironment[$name], "Process")
+    }
+    if ($publishedDirectory -and -not $releaseCommitted) {
+        try {
+            [IO.Directory]::Move($publishedDirectory, $stagingRoot)
+        } catch {
+            Write-Log -Level "FAIL" -Message "Could not move the release back to staging: $($_.Exception.Message)"
+        }
+    }
     if (-not $script:TerminalWritten) {
         try {
             if (-not $script:FailureKind) { $script:FailureKind = "interrupted" }

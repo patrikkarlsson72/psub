@@ -15,7 +15,7 @@ Use this checklist when you want a repeatable and inspectable build of a Python 
 - Record the exact version and URL in your release notes.
 - Verify SHA256 against official metadata.
 - Verify signatures when available.
-- Extract the archive into a clean source folder such as `C:\src\Python-<version>\Python-<version>`.
+- For unattended builds, pass the archive and independent expected SHA-256 to PSUB. PSUB verifies the copy it extracts into a fresh workspace. For manual builds, extract into a clean source folder after verification.
 
 ## 3. Verify the toolchain
 
@@ -27,7 +27,7 @@ Use this checklist when you want a repeatable and inspectable build of a Python 
 ## 4. Build from a known state
 
 - Start from a clean PSUB working tree.
-- Run the build with an explicit `-SourcePath`.
+- Use explicit `-ArchivePath` and `-ExpectedSha256` for unattended builds, or `-SourcePath` for manual builds. [Release runbook](release_runbook.md)
 - Keep the build log.
 - Avoid unrelated browsing, downloads, or software installs during the build session.
 
@@ -35,7 +35,7 @@ Use this checklist when you want a repeatable and inspectable build of a Python 
 
 By default, `Build-PythonRelease.ps1` now runs evidence capture automatically after a successful build.
 
-Run it manually when you want to re-create the evidence bundle or capture it for an existing release directory:
+Run it manually to capture evidence for an existing manual build:
 
 ```powershell
 .\Script\Capture-BuildEvidence.ps1 -SourcePath "C:\src\Python-3.11.14\Python-3.11.14" -ReleaseRoot "C:\python-releases"
@@ -51,7 +51,7 @@ The script writes evidence into `ReleaseDir\_evidence\`:
 
 ## 6. Review the output artifacts
 
-- Confirm the expected installer files were produced.
+- For unattended output, confirm the child exit code and matching success receipt before using the release. Review the expected installer files and external MSI payload checks in the evidence.
 - Confirm the release zip name matches the intended version.
 - Review `artifact-sha256.txt` and keep it with your release notes.
 - Run your antivirus or endpoint scan on the final artifacts if that is part of your process.

@@ -594,67 +594,33 @@ function Resolve-ExtractionRootPath {
     return (Resolve-Path -LiteralPath $resolvedPath -ErrorAction Stop).ProviderPath
 }
 
-function Get-ArchiveTopLevelDirectoryName {
-    param([string]$ArchivePath)
-
-    $entries = @(& tar -tf $ArchivePath 2>$null)
-    if ($LASTEXITCODE -ne 0 -or -not $entries -or $entries.Count -eq 0) {
-        throw "Failed to read archive contents from '$ArchivePath'."
-    }
-
-    foreach ($entry in $entries) {
-        $entryText = ($entry | Out-String).Trim()
-        if ([string]::IsNullOrWhiteSpace($entryText)) {
-            continue
-        }
-
-        $normalized = $entryText -replace '\\', '/'
-        $topLevel = ($normalized -split '/')[0]
-        if (-not [string]::IsNullOrWhiteSpace($topLevel)) {
-            return $topLevel
-        }
-    }
-
-    throw "Could not determine the top-level directory from '$ArchivePath'."
-}
-
 function Expand-SourceArchiveToPreparedPath {
-    param(
-        [string]$ArchivePath,
-        [string]$ExtractionRoot
-    )
+    param([string]$ArchivePath, [string]$ExtractionRoot, [string]$ExpectedSha256,
+          [string]$BootstrapPython, [string]$VenvName)
 
-    $archiveValidation = Test-SourceArchivePath -ArchivePath $ArchivePath
-    if (-not $archiveValidation.IsValid) {
-        throw $archiveValidation.Error
+    $archive = Test-SourceArchivePath -ArchivePath $ArchivePath
+    if (-not $archive.IsValid) { throw $archive.Error }
+    $resolvedArchivePath = (Resolve-Path -LiteralPath $ArchivePath).ProviderPath
+    $root = Resolve-ExtractionRootPath -ExtractionRoot $ExtractionRoot
+    if ((Get-Item -LiteralPath $root -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw "Use an ordinary extraction directory."
     }
-
-    $resolvedArchivePath = (Resolve-Path -LiteralPath $ArchivePath -ErrorAction Stop).ProviderPath
-    $resolvedExtractionRoot = Resolve-ExtractionRootPath -ExtractionRoot $ExtractionRoot
-    $topLevelDirectoryName = Get-ArchiveTopLevelDirectoryName -ArchivePath $resolvedArchivePath
-    $sourcePath = Join-Path $resolvedExtractionRoot $topLevelDirectoryName
-
-    $existingValidation = Test-CPythonSourceDirectory -Path $sourcePath
-    if (-not $existingValidation.IsValid) {
-        Write-Info "Extracting source archive '$resolvedArchivePath' to '$resolvedExtractionRoot'..."
-        & tar -xf $resolvedArchivePath -C $resolvedExtractionRoot
-        if ($LASTEXITCODE -ne 0) {
-            throw "Archive extraction failed for '$resolvedArchivePath'."
-        }
-    } else {
-        Write-Info "Using existing extracted source at '$sourcePath'."
-    }
-
-    $validation = Test-CPythonSourceDirectory -Path $sourcePath
-    if (-not $validation.IsValid) {
-        throw $validation.Message
-    }
-
+    $preview = Join-Path $root "psub-prepared-$([guid]::NewGuid().ToString('N'))"
+    $validator = Join-Path $PSScriptRoot "psub_validation.py"
+    $ErrorActionPreference = "Continue"
+    $result = & $BootstrapPython -I -B $validator intake $resolvedArchivePath $ExpectedSha256 $preview $VenvName 2>&1
+    $exitCode = $LASTEXITCODE
+    $ErrorActionPreference = "Stop"
+    if ($exitCode -ne 0) { throw ($result | Out-String).Trim() }
+    $source = $result | ConvertFrom-Json
+    $validation = Test-CPythonSourceDirectory -Path $source.sourcePath
+    if (-not $validation.IsValid) { throw $validation.Message }
     return @{
         ArchivePath = $resolvedArchivePath
-        ExtractionRoot = $resolvedExtractionRoot
+        ExtractionRoot = $root
         SourcePath = $validation.Path
         Validation = $validation
+        Sha256 = $source.actualSha256
     }
 }
 
@@ -859,23 +825,17 @@ function Invoke-PrepareSourceArchiveHandler {
         return
     }
 
-    try {
-        $actualSha256 = ConvertTo-Sha256Value -Value (Get-FileSha256 -Path $archivePath)
-        if ($actualSha256 -ne $shaValidation.Normalized) {
-            Send-JsonResponse -Context $Context -Data @{
-                Success = $false
-                Cancelled = $false
-                Error = "SHA256 verification failed. The selected archive does not match the expected SHA256."
-                Verification = @{
-                    Status = "mismatch"
-                    ExpectedSha256 = $shaValidation.Normalized
-                    ActualSha256 = $actualSha256
-                }
-            } -StatusCode 400
-            return
-        }
+    $bootstrap = Test-BootstrapPythonInput -Path $data.BootstrapPython
+    if (-not $bootstrap.IsValid) {
+        Send-JsonResponse -Context $Context -Data @{ Success = $false; Error = $bootstrap.Error } -StatusCode 400
+        return
+    }
 
-        $prepared = Expand-SourceArchiveToPreparedPath -ArchivePath $archivePath -ExtractionRoot $extractionRoot
+    try {
+        $venvName = if ($data.VenvName) { [string]$data.VenvName } else { "doc-venv" }
+        $prepared = Expand-SourceArchiveToPreparedPath -ArchivePath $archivePath -ExtractionRoot $extractionRoot `
+            -ExpectedSha256 $shaValidation.Normalized -BootstrapPython $bootstrap.Candidate.Path -VenvName $venvName
+        $actualSha256 = $prepared.Sha256
         Send-JsonResponse -Context $Context -Data @{
             Success = $true
             Cancelled = $false
@@ -1666,14 +1626,26 @@ function Invoke-BuildHandler {
         return
     }
 
-    $sourcePathValidation = Test-SafePathInput -Value $data.SourcePath -FieldName "SourcePath" -RequireExistingPath
-    if (-not $sourcePathValidation.IsValid) {
-        Send-JsonResponse -Context $Context -Data @{
-            Success = $false
-            Code = "VALIDATION_ERROR"
-            Error = $sourcePathValidation.Error
-        } -StatusCode 400
-        return
+    if ($data.ArchivePath) {
+        $archiveValidation = Test-SourceArchivePath -ArchivePath $data.ArchivePath
+        $shaValidation = Test-ExpectedSha256Value -Value $data.ExpectedSha256
+        if (-not $archiveValidation.IsValid -or -not $shaValidation.IsValid) {
+            $message = if (-not $archiveValidation.IsValid) { $archiveValidation.Error } else { $shaValidation.Error }
+            Send-JsonResponse -Context $Context -Data @{ Success = $false; Code = "VALIDATION_ERROR"; Error = $message } -StatusCode 400
+            return
+        }
+        $sourceArguments = @("-Unattended", "-ArchivePath", [string]$data.ArchivePath, "-ExpectedSha256", $shaValidation.Normalized)
+    } else {
+        $sourcePathValidation = Test-SafePathInput -Value $data.SourcePath -FieldName "SourcePath" -RequireExistingPath
+        if (-not $sourcePathValidation.IsValid) {
+            Send-JsonResponse -Context $Context -Data @{
+                Success = $false
+                Code = "VALIDATION_ERROR"
+                Error = $sourcePathValidation.Error
+            } -StatusCode 400
+            return
+        }
+        $sourceArguments = @("-SourcePath", [string]$data.SourcePath)
     }
 
     $bootstrapValidation = Test-BootstrapPythonInput -Path $data.BootstrapPython
@@ -1737,11 +1709,11 @@ function Invoke-BuildHandler {
 
     try {
         $arguments = @(
-            "-NoProfile", "-NonInteractive", "-File", $BuildScriptPath, "-Unattended",
-            "-SourcePath", $data.SourcePath, "-BootstrapPython", $bootstrapPythonPath,
+            "-NoProfile", "-NonInteractive", "-File", $BuildScriptPath,
+            "-BootstrapPython", $bootstrapPythonPath,
             "-VenvName", $venvName, "-ReleaseRoot", $releaseRoot, "-WinSdkVersion", $winSdkVersion,
             "-BuildId", $buildId, "-LogPath", $logPath, "-StatusPath", $statusPath
-        )
+        ) + $sourceArguments
         $commandLine = ($arguments | ForEach-Object {
             '"' + ($_ -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
         }) -join ' '
@@ -2401,7 +2373,7 @@ function Get-HtmlUI {
                                     <input type="text" id="sourceArchivePath" placeholder="Choose a downloaded archive file with Browse..." readonly />
                                     <button class="btn btn-secondary" type="button" onclick="openSourceArchivePicker()">Browse...</button>
                                 </div>
-                                <div id="sourceArchiveFeedback" class="field-feedback info">Choose the downloaded CPython source archive. The app will calculate SHA256 and then extract it to your chosen source folder.</div>
+                                <div id="sourceArchiveFeedback" class="field-feedback info">Choose the downloaded CPython source archive. The build checks the archive SHA256 and extracts a fresh copy in the release workspace.</div>
                                 <input type="file" id="sourceArchiveFilePicker" accept=".tar.xz,.tar.gz,.tgz,.zip" style="display:none" onchange="handleSourceArchiveSelection(event)" />
                             </div>
 
@@ -2421,7 +2393,7 @@ function Get-HtmlUI {
                             </div>
 
                             <div class="form-group">
-                                <label for="sourceExtractRoot">Extract To</label>
+                                <label for="sourceExtractRoot">Extract To (Venv Prep Only)</label>
                                 <div class="form-row">
                                     <input type="text" id="sourceExtractRoot" value="C:\src" oninput="resetPreparedSourcePath()" />
                                     <button class="btn btn-secondary" type="button" onclick="browseSourceExtractRoot()">Browse...</button>
@@ -2429,8 +2401,8 @@ function Get-HtmlUI {
                             </div>
 
                             <div class="form-group">
-                                <label for="sourcePath">Prepared CPython Source Path</label>
-                                <input type="text" id="sourcePath" placeholder="Prepared automatically from the selected archive" readonly />
+                                <label for="sourcePath">Manual or Prepared CPython Source Path</label>
+                                <input type="text" id="sourcePath" placeholder="Enter an extracted source path for a manual build" />
                             </div>
 
                             <div class="form-group">
@@ -2641,7 +2613,9 @@ function Get-HtmlUI {
                 body: JSON.stringify({
                     ArchivePath: archiveValue,
                     ExtractionRoot: extractionRoot,
-                    ExpectedSha256: verification.expectedSha256
+                    ExpectedSha256: verification.expectedSha256,
+                    BootstrapPython: document.getElementById('bootstrapPython').value,
+                    VenvName: document.getElementById('venvName').value
                 })
             });
             const data = await response.json();
@@ -2661,9 +2635,8 @@ function Get-HtmlUI {
             const sourcePathInput = document.getElementById('sourcePath');
             const archiveValue = uploadedArchiveServerPath;
             const sourcePathValue = sourcePathInput.value.trim();
-            const verification = evaluateSourceArchiveVerification();
 
-            if (!verification.isVerified) {
+            if (archiveValue && !evaluateSourceArchiveVerification().isVerified) {
                 throw new Error('Please verify the archive SHA256 before continuing.');
             }
 
@@ -2673,7 +2646,7 @@ function Get-HtmlUI {
             }
 
             if (!sourcePathValue) {
-                throw new Error('Please choose a CPython source archive first.');
+                throw new Error('Choose a CPython source archive or enter an extracted source path.');
             }
 
             return sourcePathValue;
@@ -2962,7 +2935,7 @@ function Get-HtmlUI {
         }
         
         async function startBuild() {
-            let sourcePath = document.getElementById('sourcePath').value;
+            const sourcePath = document.getElementById('sourcePath').value.trim();
             const bootstrapPython = document.getElementById('bootstrapPython').value;
             const venvName = document.getElementById('venvName').value;
             const releaseRoot = document.getElementById('releaseRoot').value;
@@ -2975,19 +2948,26 @@ function Get-HtmlUI {
             
             const btn = document.getElementById('startBuildBtn');
             btn.disabled = true;
-            btn.textContent = 'Preparing Venv...';
-            setInlineBuildStatus('running', 'Preparing virtual environment before build...');
+            btn.textContent = 'Starting Build...';
+            setInlineBuildStatus('running', 'Starting build in external terminal...');
             
             try {
-                await ensureVenvReady({ automatic: true });
-                sourcePath = await ensurePreparedSourcePath();
-                btn.textContent = 'Starting Build...';
-                setInlineBuildStatus('running', 'Virtual environment ready. Starting build in external terminal...');
+                const archivePath = uploadedArchiveServerPath;
+                const verification = archivePath ? evaluateSourceArchiveVerification() : null;
+                if (archivePath && !verification.isVerified) {
+                    throw new Error('Verify the selected archive SHA256 before starting the build.');
+                }
+                if (!archivePath) {
+                    await ensureVenvReady({ automatic: true });
+                }
+                btn.disabled = true;
                 const response = await fetch('/api/build', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
-                        SourcePath: sourcePath,
+                        SourcePath: archivePath ? '' : sourcePath,
+                        ArchivePath: archivePath,
+                        ExpectedSha256: archivePath ? verification.expectedSha256 : '',
                         BootstrapPython: bootstrapPython,
                         VenvName: venvName,
                         ReleaseRoot: releaseRoot,

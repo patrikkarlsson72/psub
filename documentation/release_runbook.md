@@ -4,56 +4,59 @@ This runbook captures the repeatable workflow for building CPython security rele
 
 ## Scope
 
-- Supported release lines: `3.10.x`, `3.11.x`, `3.12.x`
-- Build source from python.org artifacts (no prebuilt binaries)
-
-## Standard flow
-
-1. Identify latest patch release for target minor line on python.org.
-2. Download source archive and signature into `C:\src\Python-<version>\`.
-3. Verify integrity using official metadata/signatures.
-4. Extract source to `C:\src\Python-<version>\Python-<version>`.
-5. Validate required folders:
-- `PCbuild`
-- `Tools\msi`
-- `Doc\requirements.txt`
-6. Prepare the documentation venv with the bootstrap interpreter, then run the [unattended build](#unattended-windows-powershell-51-build).
-7. Validate artifacts and archive evidence.
+Unattended archive intake accepts final CPython 3.11, 3.12 and 3.13 source releases for standard Windows x64 builds. Python 3.12.16 is the reference release. Python 3.13 end-to-end qualification is scheduled for PSUB2 step 4. Python 3.10 reached end-of-life and is available through the legacy manual source-directory workflow. It is excluded from mandatory qualification. [Python version status](https://devguide.python.org/versions/) · [PSUB2 plan](PSUB2-IMPLEMENTATION-PLAN.md)
 
 ## Unattended Windows PowerShell 5.1 build
 
-The following example uses the Python.org bootstrap and SDK from the 3.12.16 reference build. Start with a verified, freshly extracted source tree and use new log and result paths for each run. Keep the workspace, release output and logs on the build storage volume.
+Download the official CPython archive. Obtain the expected SHA-256 from the official release record or another approved source independent of the archive. Keep signature verification evidence when available. Choose a short release root on the build storage volume for both the workspace and the final output.
 
 ```powershell
-$source = 'C:\src\Python-3.12.16\Python-3.12.16'
+$archive = 'D:\src\Python-3.12.16.tar.xz'
+$expected = 'b5796915dc45ff745cfb4e990a7e7c93d6f546328a102ce31448d69ebc37575c'
 $bootstrap = 'C:\Program Files\Python314\python.exe'
 $buildId = [guid]::NewGuid().ToString()
-$log = "C:\build-logs\python-3.12.16-$buildId.log"
-& $bootstrap -m venv (Join-Path $source 'doc-venv')
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$log = "D:\logs\python-3.12.16-$buildId.log"
 
 powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned `
     -File .\Script\Build-PythonRelease.ps1 `
-    -Unattended -SourcePath $source -BootstrapPython $bootstrap -VenvName doc-venv `
-    -WinSdkVersion 10.0.26100.0 -ReleaseRoot 'C:\python-releases' `
+    -Unattended -ArchivePath $archive -ExpectedSha256 $expected `
+    -BootstrapPython $bootstrap -VenvName doc-venv `
+    -WinSdkVersion 10.0.26100.0 -ReleaseRoot 'D:\r' `
     -BuildId $buildId -LogPath $log
 $buildExitCode = $LASTEXITCODE
 if ($buildExitCode -ne 0) { exit $buildExitCode }
 try {
     $receipt = Get-Content -LiteralPath "$log.result.json" -Raw -ErrorAction Stop | ConvertFrom-Json
     if ($receipt.buildId -eq $buildId -and $receipt.result -eq 'success' -and
-        $receipt.stage -eq 'complete' -and $receipt.exitCode -eq 0) { exit 0 }
+        $receipt.stage -eq 'complete' -and $receipt.exitCode -eq 0 -and
+        (Test-Path -LiteralPath $receipt.releaseZip -PathType Leaf)) { exit 0 }
 } catch {
     Write-Error "Build receipt could not be read. See $log." -ErrorAction Continue
 }
 exit 1
 ```
 
-Save the child exit code immediately. Accept the execution result when the code is `0` and the matching JSON receipt reports `result: success` and `stage: complete`. The receipt defaults to `<LogPath>.result.json` and can be set with `-StatusPath`. The main log links to per-command stdout and stderr logs. The receipt gives the failing stage and raw native exit code when available. `-StageTimeoutSeconds` sets the limit for each native command and defaults to 7200 seconds. A timeout, an interrupted child or a missing receipt is a failed run. Keep its logs and any partial output for diagnosis.
+PSUB copies the archive into a private per-run workspace under `ReleaseRoot\.psub-work`. It checks the SHA-256 of that copy before extraction. It accepts regular files and directories under a single CPython source root and rejects links, special entries, unsafe Windows paths and known build-output paths. The documentation venv is created in the extracted tree.
 
-Unattended runs require successful local Build Evidence capture. Documentation builds use the documentation venv for Python, Sphinx and their package installs. Evidence records the venv interpreter, pip, Sphinx and installed package versions. The existing CLI flags for optional evidence remain available for manual builds. The GUI opens its child in a separate console and reports the terminal result and exit code in the browser. The console closes when the child exits. Use the GUI log link for retained diagnostics.
+PSUB checks the runtime, package identities, MSI metadata and external payloads referenced by the WiX Burn manifest. It verifies every ZIP member against the staged files, then writes Build Evidence with the source digest and artifact inventory. The release directory is moved into place as a unit. The success receipt reports the exact artifact directory and ZIP. Under each promoted `Python-<version>_<timestamp>_<run-id>` folder, the ZIP sits next to `artifacts\`, whose `_evidence\` folder holds the validation record.
 
-The release review still includes source verification and artifact validation. [Secure build checklist](secure_build_checklist.md)
+Save the child exit code immediately. Accept the release when the process exits `0` and the matching receipt reports `success` at `complete`. The receipt defaults to `<LogPath>.result.json` and can be set with `-StatusPath`. The main log links to per-command stdout and stderr logs. `-StageTimeoutSeconds` sets the limit for each native command and defaults to 7200 seconds. A timeout, interruption or missing receipt is a failed run. Retain the workspace and logs for diagnosis. Review any folder left by a process interrupted during promotion against the matching receipt. [Secure build checklist](secure_build_checklist.md)
+
+In the GUI, select the archive and enter the official expected SHA-256. **Start Build** passes those inputs to the CLI, which verifies and extracts its own copy. **Update Venv Only** can prepare a separate source tree under the selected extraction path for manual work.
+
+## Manual source-directory build
+
+Verify and extract the source yourself, create its documentation venv, and use the existing `-SourcePath` entry point.
+
+```powershell
+$source = 'D:\src\Python-3.12.16'
+$bootstrap = 'C:\Program Files\Python314\python.exe'
+& $bootstrap -m venv (Join-Path $source 'doc-venv')
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+.\Script\Build-PythonRelease.ps1 -SourcePath $source -BootstrapPython $bootstrap -ReleaseRoot 'D:\r'
+```
+
+The manual workflow uses the supplied tree and its venv. It keeps the existing output layout and optional evidence flags. Review the manual build's source and artifacts before distribution.
 
 ## Preflight checks
 
@@ -111,7 +114,7 @@ If the source tree comes from an extracted `python.org` archive rather than a Gi
 
 `Build-PythonRelease.ps1` automatically captures local build metadata, package versions and artifact hashes by default. Keep the separate source verification records with the build receipt and logs.
 
-If you need to rerun the capture manually or collect evidence separately, run:
+To capture evidence for a manual source-directory build, run:
 
 `.\Script\Capture-BuildEvidence.ps1 -SourcePath "C:\src\Python-<version>\Python-<version>" -ReleaseRoot "C:\python-releases"`
 
