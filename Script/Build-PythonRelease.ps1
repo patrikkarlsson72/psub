@@ -582,17 +582,32 @@ function Test-WindowsInstallerMetadata {
     }
 
     $installer = New-Object -ComObject WindowsInstaller.Installer
-    foreach ($file in (Get-ChildItem -LiteralPath $StageDir -File -Filter "*.msi")) {
-        $database = $installer.OpenDatabase($file.FullName, 0)
-        $view = $database.OpenView("SELECT ``Value`` FROM ``Property`` WHERE ``Property`` = 'ProductVersion'")
-        $null = $view.Execute()
-        $record = $view.Fetch()
-        $productVersion = if ($record) { $record.StringData(1) }
-        $template = $database.SummaryInformation(0).Property(7)
-        $null = $view.Close()
-        if ($productVersion -ne $installerVersion -or $template -notmatch '^x64;') {
-            throw "Unexpected MSI product version or architecture: '$($file.FullName)'."
+    try {
+        foreach ($file in (Get-ChildItem -LiteralPath $StageDir -File -Filter "*.msi")) {
+            $database = $view = $record = $summary = $null
+            try {
+                $database = $installer.OpenDatabase($file.FullName, 0)
+                $view = $database.OpenView("SELECT ``Value`` FROM ``Property`` WHERE ``Property`` = 'ProductVersion'")
+                $null = $view.Execute()
+                $record = $view.Fetch()
+                $productVersion = if ($record) { $record.StringData(1) }
+                $summary = $database.SummaryInformation(0)
+                $template = $summary.Property(7)
+                $null = $view.Close()
+                if ($productVersion -ne $installerVersion -or $template -notmatch '^x64;') {
+                    throw "Unexpected MSI product version or architecture: '$($file.FullName)'."
+                }
+            } finally {
+                # Windows Installer keeps the database file open until its COM objects are released.
+                foreach ($object in $summary, $record, $view, $database) {
+                    if ($null -ne $object) {
+                        $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($object)
+                    }
+                }
+            }
         }
+    } finally {
+        $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($installer)
     }
 }
 
