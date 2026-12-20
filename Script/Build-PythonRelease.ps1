@@ -949,7 +949,10 @@ try {
         Invoke-Cmd -Command $dark -Arguments @("-nologo", $bundle, "-x", $burnDirectory, "-out", (Join-Path $workspace "bundle.wxs")) | Out-Null
         $manifest = Join-Path $burnDirectory "UX\manifest.xml"
         $payloadProbe = Invoke-ReleaseValidation -Arguments @("payloads", $ReleaseDir, $manifest)
-        $externalPayloads = @(Get-Content -LiteralPath $payloadProbe.StdoutPath -Raw | ConvertFrom-Json)
+        # Enumerate the decoded array so PowerShell 5.1 records names rather than an array wrapper.
+        $externalPayloads = @(foreach ($payload in (Get-Content -LiteralPath $payloadProbe.StdoutPath -Raw | ConvertFrom-Json)) {
+            [string]$payload
+        })
 
         Set-BuildStage "zip" "Creating and verifying the release ZIP..."
         Compress-Archive -LiteralPath @(Get-ChildItem -LiteralPath $ReleaseDir -File | ForEach-Object FullName) -DestinationPath $zipPath
