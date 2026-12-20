@@ -21,7 +21,7 @@ The release checks use the version from the verified source. They check that the
 
 An independent review identified a GUI regression that blocked the manual source path. The corrected archive and manual routes both passed the local JavaScript checks.
 
-The automated checks used PowerShell 7.4 and Python on Linux. The preserved Windows artifact was inspected statically. Windows PowerShell 5.1 execution, the Windows Installer COM and WiX Dark calls in the new pipeline, and a fresh Windows build with installer tests remain for authorized qualification. Python 3.13 archive intake passed. Its end-to-end Windows build remains part of step 4.
+The initial checks used PowerShell 7.4 and Python on Linux and inspected the preserved Windows artifact statically. The subsequent Windows qualification exercised PowerShell 5.1, the live GUI and a fresh unattended 3.12.16 x64 build through Windows Installer COM, WiX Dark, ZIP validation and release promotion. Python 3.13 archive intake passed. Its end-to-end Windows build remains part of step 4. [PSUB2-B/C Windows qualification](PSUB2-BC-WINDOWS-QUALIFICATION.md)
 
 Run the portable checks with `python -m unittest discover -s tests -p test_psub_validation.py`. Use `tests/psub2-validation.tests.ps1` for the PowerShell CLI and evidence fixtures. On Windows, pass an existing documentation venv with `-PreparedDocVenv`. The existing `tests/psub2-execution.tests.ps1` batch fixtures exercise the manual entry point and support an optional `-IncludeLegacy` CHM case.
 
