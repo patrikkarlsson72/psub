@@ -10,6 +10,8 @@ param(
     [string]$BuildScriptPath = (Join-Path $PSScriptRoot "Build-PythonRelease.ps1")
 )
 
+. (Join-Path $PSScriptRoot "PythonVersionPolicy.ps1")
+
 $ErrorActionPreference = "Stop"
 
 try {
@@ -22,6 +24,7 @@ try {
 $script:ServerListener = $null
 $script:BuildStatus = @{}  # Track build status by ID
 $script:BuildStatusTtlHours = 24
+$script:SourceValidatorPath = Join-Path $PSScriptRoot "psub_validation.py"
 
 # --- Console output helpers -------------------------------------------------
 
@@ -258,16 +261,6 @@ function Find-VcVars64 {
     }
 
     return $null
-}
-
-function Test-IsWindowsAppsPythonAlias {
-    param([string]$Path)
-
-    if ([string]::IsNullOrWhiteSpace($Path)) {
-        return $false
-    }
-
-    return ($Path -match '(?i)\\AppData\\Local\\Microsoft\\WindowsApps\\python(?:3(?:\.\d+)?)?\.exe$')
 }
 
 function Get-NearestExistingDirectory {
@@ -606,9 +599,8 @@ function Expand-SourceArchiveToPreparedPath {
         throw "Use an ordinary extraction directory."
     }
     $preview = Join-Path $root "psub-prepared-$([guid]::NewGuid().ToString('N'))"
-    $validator = Join-Path $PSScriptRoot "psub_validation.py"
     $ErrorActionPreference = "Continue"
-    $result = & $BootstrapPython -I -B $validator intake $resolvedArchivePath $ExpectedSha256 $preview $VenvName 2>&1
+    $result = & $BootstrapPython -I -B $script:SourceValidatorPath intake $resolvedArchivePath $ExpectedSha256 $preview $VenvName 2>&1
     $exitCode = $LASTEXITCODE
     $ErrorActionPreference = "Stop"
     if ($exitCode -ne 0) { throw ($result | Out-String).Trim() }
@@ -825,9 +817,9 @@ function Invoke-PrepareSourceArchiveHandler {
         return
     }
 
-    $bootstrap = Test-BootstrapPythonInput -Path $data.BootstrapPython
+    $bootstrap = Get-UiVersionDecision -InputData $data -Manual
     if (-not $bootstrap.IsValid) {
-        Send-JsonResponse -Context $Context -Data @{ Success = $false; Error = $bootstrap.Error } -StatusCode 400
+        Send-JsonResponse -Context $Context -Data @{ Success = $false; Error = $bootstrap.Message } -StatusCode 400
         return
     }
 
@@ -861,185 +853,58 @@ function Invoke-PrepareSourceArchiveHandler {
     }
 }
 
-# --- Bootstrap Python discovery --------------------------------------------
+# --- Bootstrap and target validation ---------------------------------------
 
-function Resolve-PythonCandidate {
-    param(
-        [string]$Path,
-        [string]$Source = "Unknown"
-    )
+function Get-UiTargetVersion {
+    param($InputData, [hashtable]$Bootstrap)
 
-    if ([string]::IsNullOrWhiteSpace($Path)) {
-        return $null
+    if ($InputData.ArchivePath) {
+        $archive = Test-SourceArchivePath -ArchivePath $InputData.ArchivePath
+        $sha = Test-ExpectedSha256Value -Value $InputData.ExpectedSha256
+        if (-not $archive.IsValid) { throw $archive.Error }
+        if (-not $sha.IsValid) { throw $sha.Error }
+        $path = (Resolve-Path -LiteralPath $InputData.ArchivePath).ProviderPath
+        $result = Invoke-PsubVersionProbe $Bootstrap.Path @("-I", "-B", $script:SourceValidatorPath, "inspect-source", $path, $sha.Normalized) 60
+        if ($result.ExitCode -ne 0) { throw $result.ErrorOutput.Trim() }
+        return ($result.Output | ConvertFrom-Json).version
     }
 
-    try {
-        $resolved = [System.IO.Path]::GetFullPath($Path.Trim('"'))
-    } catch {
-        Write-Host "[DEBUG] [X] Invalid Python candidate path from $Source`: $Path" -ForegroundColor Yellow
-        return $null
+    if ($InputData.SourcePath) {
+        $source = Test-CPythonSourceDirectory -Path $InputData.SourcePath
+        if (-not $source.IsValid) { throw $source.Message }
+        $target = Get-PsubSourceVersion -SourceRoot $source.Path
+        if (-not $target) { throw "Could not read the target version from Include/patchlevel.h." }
+        return $target.Version
     }
-
-    if (-not (Test-Path $resolved)) {
-        Write-Host "[DEBUG] [X] Python candidate not found from $Source`: $resolved" -ForegroundColor Gray
-        return $null
-    }
-
-    if (Test-IsWindowsAppsPythonAlias -Path $resolved) {
-        Write-Host "[DEBUG] [X] Skipping WindowsApps alias from $Source`: $resolved" -ForegroundColor Yellow
-        return $null
-    }
-
-    try {
-        $item = Get-Item -LiteralPath $resolved -ErrorAction Stop
-        if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $item.Length -eq 0) {
-            Write-Host "[DEBUG] [X] Skipping non-runnable reparse-point Python candidate from $Source`: $resolved" -ForegroundColor Yellow
-            return $null
-        }
-    } catch {
-        Write-Host "[DEBUG] [X] Failed to inspect Python candidate from $Source`: $resolved" -ForegroundColor Yellow
-        return $null
-    }
-
-    try {
-        $versionOutput = & $resolved --version 2>&1
-        $versionStr = ($versionOutput | Out-String).Trim()
-        Write-Host "[DEBUG] Version output from $Source`: $versionStr" -ForegroundColor Gray
-
-        if ($versionStr -match 'Python\s+(\d+)\.(\d+)(?:\.(\d+))?') {
-            $major = [int]$matches[1]
-            $minor = [int]$matches[2]
-            $patch = if ($matches[3]) { [int]$matches[3] } else { 0 }
-
-            if (($major -eq 3) -and (($minor -eq 10) -or ($minor -eq 12))) {
-                Write-Host "[DEBUG] [OK] Found compatible Python from $Source`: $resolved" -ForegroundColor Green
-                return @{
-                    Path = $resolved
-                    Version = "Python $major.$minor.$patch"
-                    Major = $major
-                    Minor = $minor
-                    Patch = $patch
-                    Source = $Source
-                }
-            }
-
-            Write-Host "[DEBUG] [X] Incompatible version from $Source`: $major.$minor (need 3.10 or 3.12)" -ForegroundColor Yellow
-            return $null
-        }
-
-        Write-Host "[DEBUG] [X] Could not parse version from $Source`: $versionStr" -ForegroundColor Yellow
-        return $null
-    } catch {
-        Write-Host "[DEBUG] [X] Version check failed for $Source`: $resolved :: $($_.Exception.Message)" -ForegroundColor Red
-        return $null
-    }
+    return ""
 }
 
-function Add-PythonCandidate {
-    param(
-        [hashtable]$Candidates,
-        [string]$Path,
-        [string]$Source
-    )
-
-    $candidate = Resolve-PythonCandidate -Path $Path -Source $Source
-    if (-not $candidate) {
-        return
-    }
-
-    if (-not $Candidates.ContainsKey($candidate.Path)) {
-        $Candidates[$candidate.Path] = $candidate
-    }
-}
-
-function Get-PythonCandidatesFromLauncher {
-    $candidates = @()
+function Get-UiVersionDecision {
+    param($InputData, [switch]$Discover, [switch]$Manual)
 
     try {
-        $pyCmd = Get-Command py -ErrorAction Stop
-        $launcherOutput = & $pyCmd.Source -0p 2>&1
-        foreach ($line in @($launcherOutput | ForEach-Object { $_.ToString().Trim() })) {
-            if ($line -match '([A-Za-z]:\\.+?python(?:3(?:\.\d+)?)?\.exe)') {
-                $candidates += $matches[1]
+        $unattended = [bool]$InputData.ArchivePath -and -not $Manual
+        $usingDiscovery = $Discover -or -not $InputData.BootstrapPython
+        if ($usingDiscovery) {
+            $candidates = @(Find-PsubBootstrapPython)
+            $bootstrap = $candidates | Select-Object -First 1
+        } else {
+            $bootstrap = Get-PsubBootstrapPython -Path $InputData.BootstrapPython
+        }
+        if (-not $bootstrap) { throw "No compatible bootstrap Python was found. Enter the installed python.exe path." }
+        $decision = Test-PsubVersionCompatibility -Bootstrap $bootstrap
+        if (-not $decision.IsValid) { return $decision }
+
+        $targetVersion = Get-UiTargetVersion -InputData $InputData -Bootstrap $bootstrap
+        if ($usingDiscovery -and $targetVersion) {
+            foreach ($candidate in $candidates) {
+                $match = Test-PsubVersionCompatibility -Bootstrap $candidate -TargetVersion $targetVersion -Unattended:$unattended
+                if ($match.IsValid) { return $match }
             }
         }
+        return Test-PsubVersionCompatibility -Bootstrap $bootstrap -TargetVersion $targetVersion -Unattended:$unattended
     } catch {
-        Write-Host "[DEBUG] Python launcher not available: $($_.Exception.Message)" -ForegroundColor Gray
-    }
-
-    return $candidates
-}
-
-function Find-BootstrapPython {
-    $searchPatterns = @(
-        "${env:ProgramFiles}\Python*",
-        "${env:ProgramFiles(x86)}\Python*",
-        "${env:LOCALAPPDATA}\Programs\Python\Python*",
-        "$env:USERPROFILE\AppData\Local\Programs\Python\Python*"
-    )
-    $candidates = @{}
-    
-    Write-Host "[DEBUG] Searching for Bootstrap Python..." -ForegroundColor Cyan
-    
-    foreach ($pattern in $searchPatterns) {
-        Write-Host "[DEBUG] Searching pattern: $pattern" -ForegroundColor Gray
-        try {
-            $dirs = Get-ChildItem -Path $pattern -ErrorAction SilentlyContinue -Directory
-            Write-Host "[DEBUG] Found $($dirs.Count) directories matching pattern" -ForegroundColor Gray
-            foreach ($dir in $dirs) {
-                $pythonExe = Join-Path $dir.FullName "python.exe"
-                Add-PythonCandidate -Candidates $candidates -Path $pythonExe -Source "Directory scan"
-            }
-        } catch {
-            Write-Host "[DEBUG] [X] Search path failed: $_" -ForegroundColor Red
-        }
-    }
-
-    foreach ($launcherPath in @(Get-PythonCandidatesFromLauncher)) {
-        Add-PythonCandidate -Candidates $candidates -Path $launcherPath -Source "py launcher"
-    }
-
-    try {
-        $pythonCommand = Get-Command python -ErrorAction Stop
-        Add-PythonCandidate -Candidates $candidates -Path $pythonCommand.Source -Source "PATH python"
-    } catch {
-        Write-Host "[DEBUG] PATH python not available: $($_.Exception.Message)" -ForegroundColor Gray
-    }
-    
-    $found = @($candidates.Values | Sort-Object @{ Expression = { $_.Minor }; Descending = $true }, @{ Expression = { $_.Patch }; Descending = $true }, Path)
-    Write-Host "[DEBUG] Total compatible Python installations found: $($found.Count)" -ForegroundColor Cyan
-    
-    # Sort by version (prefer 3.12 over 3.10)
-    return $found
-}
-
-function Test-BootstrapPythonInput {
-    param([string]$Path)
-
-    $pathValidation = Test-SafePathInput -Value $Path -FieldName "BootstrapPython" -RequireExistingPath
-    if (-not $pathValidation.IsValid) {
-        return $pathValidation
-    }
-
-    if (Test-IsWindowsAppsPythonAlias -Path $Path) {
-        return @{
-            IsValid = $false
-            Error = "BootstrapPython points to the WindowsApps alias. Install Python 3.12 or 3.10 from python.org and use the real python.exe path."
-        }
-    }
-
-    $candidate = Resolve-PythonCandidate -Path $Path -Source "User input"
-    if (-not $candidate) {
-        return @{
-            IsValid = $false
-            Error = "BootstrapPython must be a runnable Python 3.10 or 3.12 executable. WindowsApps aliases are not supported."
-        }
-    }
-
-    return @{
-        IsValid = $true
-        Error = $null
-        Candidate = $candidate
+        return @{ IsValid = $false; Message = $_.Exception.Message; TargetVersion = $targetVersion; Candidate = $bootstrap }
     }
 }
 
@@ -1298,8 +1163,11 @@ function Invoke-PrerequisitesHandler {
     $vs = Test-VisualStudio
     $toolchains = Test-MSVCToolchains
     $sdk = Test-WindowsSDK
-    $python = Find-BootstrapPython
-    $enterpriseSsl = Test-EnterpriseSslSupport -PythonCandidates @($python)
+    $inputData = Get-RequestBody -Context $Context | ConvertFrom-Json
+    $decision = Get-UiVersionDecision -InputData $inputData
+    $hasTarget = [bool]$decision.TargetVersion
+    $pairReady = $decision.IsValid -and $hasTarget
+    $enterpriseSsl = Test-EnterpriseSslSupport -PythonCandidates @($decision.Candidate | Where-Object { $_ -and $decision.IsValid })
     $git = Test-Git
     
     $result = @{
@@ -1322,8 +1190,12 @@ function Invoke-PrerequisitesHandler {
             AvailableVersions = $sdk.AvailableVersions
         }
         BootstrapPython = @{
-            Found = ($python.Count -gt 0)
-            Versions = @($python | ForEach-Object { @{ Path = $_.Path; Version = $_.Version } })
+            Found = [bool]$decision.Candidate
+            Compatible = $pairReady
+            Pending = ($decision.IsValid -and -not $hasTarget)
+            Version = $decision.Candidate.Version
+            TargetVersion = $decision.TargetVersion
+            Message = $decision.Message
         }
         Git = @{
             Installed = $git.Installed
@@ -1340,12 +1212,7 @@ function Invoke-PrerequisitesHandler {
             InstallCommand = $enterpriseSsl.InstallCommand
             Message = $enterpriseSsl.Message
         }
-        AllReady = ($vs.Installed -and $toolchains.AllPresent -and $sdk.Installed -and ($python.Count -gt 0))
-    }
-    
-    Write-Host "[DEBUG] Bootstrap Python result: Found=$($result.BootstrapPython.Found), Versions count=$($result.BootstrapPython.Versions.Count)" -ForegroundColor Cyan
-    if ($result.BootstrapPython.Versions.Count -gt 0) {
-        Write-Host "[DEBUG] First version: $($result.BootstrapPython.Versions[0].Version) at $($result.BootstrapPython.Versions[0].Path)" -ForegroundColor Cyan
+        AllReady = ($vs.Installed -and $toolchains.AllPresent -and $sdk.Installed -and $pairReady)
     }
     
     Send-JsonResponse -Context $Context -Data $result
@@ -1507,9 +1374,9 @@ function Invoke-SetupVenvHandler {
         return
     }
     
-    $bootstrapValidation = Test-BootstrapPythonInput -Path $data.BootstrapPython
+    $bootstrapValidation = Get-UiVersionDecision -InputData $data
     if (-not $bootstrapValidation.IsValid) {
-        Send-JsonResponse -Context $Context -Data @{ Success = $false; Error = $bootstrapValidation.Error } -StatusCode 400
+        Send-JsonResponse -Context $Context -Data @{ Success = $false; Error = $bootstrapValidation.Message } -StatusCode 400
         return
     }
     
@@ -1648,12 +1515,12 @@ function Invoke-BuildHandler {
         $sourceArguments = @("-SourcePath", [string]$data.SourcePath)
     }
 
-    $bootstrapValidation = Test-BootstrapPythonInput -Path $data.BootstrapPython
-    if (-not $bootstrapValidation.IsValid) {
+    $bootstrapValidation = Get-UiVersionDecision -InputData $data
+    if (-not $bootstrapValidation.IsValid -or -not $bootstrapValidation.TargetVersion) {
         Send-JsonResponse -Context $Context -Data @{
             Success = $false
             Code = "VALIDATION_ERROR"
-            Error = $bootstrapValidation.Error
+            Error = $bootstrapValidation.Message
         } -StatusCode 400
         return
     }
@@ -1714,9 +1581,7 @@ function Invoke-BuildHandler {
             "-VenvName", $venvName, "-ReleaseRoot", $releaseRoot, "-WinSdkVersion", $winSdkVersion,
             "-BuildId", $buildId, "-LogPath", $logPath, "-StatusPath", $statusPath
         ) + $sourceArguments
-        $commandLine = ($arguments | ForEach-Object {
-            '"' + ($_ -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
-        }) -join ' '
+        $commandLine = ConvertTo-PsubNativeArguments $arguments
         $process = Start-Process -FilePath $windowsPowerShell -ArgumentList $commandLine -PassThru
         # Keep the original process handle available after the external console closes.
         $null = $process.Handle
@@ -2384,7 +2249,7 @@ function Get-HtmlUI {
 
                             <div class="form-group">
                                 <label for="expectedSourceArchiveSha256">Expected SHA256</label>
-                                <input type="text" id="expectedSourceArchiveSha256" placeholder="Paste the official SHA256 from python.org" oninput="handleExpectedSha256Input()" spellcheck="false" />
+                                <input type="text" id="expectedSourceArchiveSha256" placeholder="Paste the official SHA256 from python.org" oninput="handleExpectedSha256Input()" onchange="checkPrerequisites()" spellcheck="false" />
                             </div>
 
                             <div class="form-group">
@@ -2402,13 +2267,13 @@ function Get-HtmlUI {
 
                             <div class="form-group">
                                 <label for="sourcePath">Manual or Prepared CPython Source Path</label>
-                                <input type="text" id="sourcePath" placeholder="Enter an extracted source path for a manual build" />
+                                <input type="text" id="sourcePath" onchange="checkPrerequisites()" placeholder="Enter an extracted source path for a manual build" />
                             </div>
 
                             <div class="form-group">
-                                <label for="bootstrapPython">Bootstrap Python (3.10 or 3.12)</label>
+                                <label for="bootstrapPython">Bootstrap Python executable</label>
                                 <div class="form-row">
-                                    <input type="text" id="bootstrapPython" placeholder="C:\...\python.exe" />
+                                    <input type="text" id="bootstrapPython" onchange="checkPrerequisites()" placeholder="C:\...\python.exe" />
                                     <button class="btn btn-secondary" onclick="detectPaths()">Auto-Detect</button>
                                 </div>
                             </div>
@@ -2756,25 +2621,40 @@ function Get-HtmlUI {
             setTimeout(() => alert.remove(), 5000);
         }
         
+        function versionInputs() {
+            return {
+                SourcePath: uploadedArchiveServerPath ? '' : document.getElementById('sourcePath').value.trim(),
+                ArchivePath: uploadedArchiveServerPath,
+                ExpectedSha256: normalizeSha256(document.getElementById('expectedSourceArchiveSha256').value),
+                BootstrapPython: document.getElementById('bootstrapPython').value.trim()
+            };
+        }
+
+        function postVersionInputs(endpoint, inputs = versionInputs()) {
+            return fetch(endpoint, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(inputs)
+            });
+        }
+
         async function detectPaths() {
             try {
-                const response = await fetch('/api/detect-paths');
+                const inputs = versionInputs();
+                // Discover an executable even while the operator is entering a digest.
+                if (inputs.ArchivePath && !sourceArchiveShaVerified) {
+                    inputs.ArchivePath = '';
+                }
+                const response = await postVersionInputs('/api/detect-paths', inputs);
                 const data = await response.json();
-                
-                console.log('[DEBUG] detectPaths response:', data);
-                console.log('[DEBUG] data.Python:', data.Python);
-                console.log('[DEBUG] data.Python type:', typeof data.Python);
-                
                 if (data.Python) {
                     document.getElementById('bootstrapPython').value = data.Python;
-                    showAlert('Python path auto-detected', 'success');
-                } else {
-                    showAlert('No compatible Python found', 'error');
                 }
+                showAlert(data.Message || 'Bootstrap discovery failed.', data.Python ? 'success' : 'error');
             } catch (error) {
-                console.error('[DEBUG] detectPaths error:', error);
-                showAlert('Error detecting paths: ' + error.message, 'error');
+                showAlert('Error detecting bootstrap Python: ' + error.message, 'error');
             }
+            await checkPrerequisites();
         }
 
         function resetSetupVenvButtonState() {
@@ -2794,10 +2674,6 @@ function Get-HtmlUI {
             const setupBtn = document.getElementById('setupVenvBtn');
             const startBuildBtn = document.getElementById('startBuildBtn');
             const isAutomatic = options.automatic === true;
-
-            if (!bootstrapPython) {
-                throw new Error('Please provide bootstrap Python');
-            }
 
             setupBtn.disabled = true;
             setupBtn.textContent = isAutomatic ? 'Auto-Preparing Venv...' : 'Updating Venv...';
@@ -2941,11 +2817,6 @@ function Get-HtmlUI {
             const releaseRoot = document.getElementById('releaseRoot').value;
             const winSdkVersion = document.getElementById('winSdkVersion').value;
             
-            if (!bootstrapPython) {
-                showAlert('Please provide bootstrap Python', 'error');
-                return;
-            }
-            
             const btn = document.getElementById('startBuildBtn');
             btn.disabled = true;
             btn.textContent = 'Starting Build...';
@@ -3015,16 +2886,9 @@ function Get-HtmlUI {
             summary.textContent = 'Checking prerequisites and environment health...';
             
             try {
-                const response = await fetch('/api/prerequisites');
+                const response = await postVersionInputs('/api/prerequisites');
                 const data = await response.json();
                 syncDetectedWindowsSdkVersion(data);
-                
-                // Debug: Log the response data
-                console.log('[DEBUG] Prerequisites response:', data);
-                console.log('[DEBUG] BootstrapPython:', data.BootstrapPython);
-                console.log('[DEBUG] Versions:', data.BootstrapPython.Versions);
-                console.log('[DEBUG] Versions type:', typeof data.BootstrapPython.Versions);
-                console.log('[DEBUG] Versions length:', data.BootstrapPython.Versions ? data.BootstrapPython.Versions.length : 'undefined');
                 
                 let html = '';
                 
@@ -3073,20 +2937,14 @@ function Get-HtmlUI {
                     '<div class="prereq-value">' + sdkMsg + sdkHelpLink + '</div>' +
                     '</div>';
                 
-                // Bootstrap Python
-                const pythonStatus = data.BootstrapPython.Found ? 'ready' : 'not-ready';
-                const pythonIcon = data.BootstrapPython.Found ? 'ready' : 'not-ready';
-                const pythonVersionsArray = data.BootstrapPython.Versions || [];
-                const pythonMsg = data.BootstrapPython.Found ? 
-                    (pythonVersionsArray.length + ' version(s) found') : 
-                    'Not Found';
-                let pythonHelpLink = '';
-                if (!data.BootstrapPython.Found) {
-                    pythonHelpLink = '<a href="/api/docs/setup_bootstrap_python" target="_blank" class="help-link">Setup Guide</a>';
-                }
+                // Bootstrap and target are separate values in the shared policy response.
+                const python = data.BootstrapPython;
+                const pythonStatus = python.Compatible ? 'ready' : (python.Pending ? 'warning' : 'not-ready');
+                const pythonHelpLink = python.Compatible ? '' :
+                    '<a href="/api/docs/setup_bootstrap_python" target="_blank" class="help-link">Setup Guide</a>';
                 html += '<div class="prereq-item ' + pythonStatus + '">' +
-                    '<div class="prereq-label"><span class="status-icon ' + pythonIcon + '"></span><span>Bootstrap Python (3.10/3.12)</span></div>' +
-                    '<div class="prereq-value">' + pythonMsg + pythonHelpLink + '</div>' +
+                    '<div class="prereq-label"><span class="status-icon ' + pythonStatus + '"></span><span>Bootstrap / target compatibility</span></div>' +
+                    '<div class="prereq-value">' + escapeHtml(python.Message) + pythonHelpLink + '</div>' +
                     '</div>';
 
                 // Git for Windows
@@ -3123,7 +2981,7 @@ function Get-HtmlUI {
                     data.VisualStudio.Installed,
                     data.MSVCToolchains.AllPresent,
                     data.WindowsSDK.Installed,
-                    data.BootstrapPython.Found
+                    data.BootstrapPython.Compatible
                 ];
                 const missingCount = checks.filter(x => !x).length;
                 
@@ -3131,15 +2989,18 @@ function Get-HtmlUI {
                     html += '<div class="alert alert-success" style="margin-top: 15px;">All prerequisites are ready! You can proceed with the build.</div>';
                     summary.className = 'status-summary';
                     summary.textContent = 'All Ready. Build can be started.';
+                } else if (python.Pending && missingCount === 1) {
+                    summary.className = 'status-summary warn';
+                    summary.textContent = 'Select a CPython target to check build readiness.';
                 } else {
-                    html += '<div class="alert alert-error" style="margin-top: 15px;">Some prerequisites are missing. Click the "Setup Guide" links above for installation instructions.</div>';
+                    html += '<div class="alert alert-error" style="margin-top: 15px;">Resolve the prerequisite checks above before starting the build.</div>';
                     summary.className = 'status-summary warn';
                     summary.textContent = missingCount + ' Missing. Resolve missing prerequisites first.';
                 }
                 
                 panel.innerHTML = html;
             } catch (error) {
-                panel.innerHTML = '<div class="alert alert-error">Error checking prerequisites: ' + error.message + '</div>';
+                panel.innerHTML = '<div class="alert alert-error">Error checking prerequisites: ' + escapeHtml(error.message) + '</div>';
                 summary.className = 'status-summary warn';
                 summary.textContent = 'Check Failed. Refresh and verify setup.';
             }
@@ -3148,7 +3009,6 @@ function Get-HtmlUI {
         // Auto-detect on load
         setInlineBuildStatus('idle', 'Ready to start. Build output opens in a separate terminal window.');
         resetSourceArchiveState();
-        checkPrerequisites();
         detectPaths();
     </script>
 </body>
@@ -3202,18 +3062,11 @@ function Start-WebServer {
                         } elseif ($path -eq "/api/prerequisites") {
                             Invoke-PrerequisitesHandler -Context $context
                         } elseif ($path -eq "/api/detect-paths") {
-                            $python = @(Find-BootstrapPython)
-                            Write-Host "[DEBUG] /api/detect-paths - Python type: $($python.GetType().Name)" -ForegroundColor Cyan
-                            Write-Host "[DEBUG] /api/detect-paths - Python count: $($python.Count)" -ForegroundColor Cyan
-                            Write-Host "[DEBUG] /api/detect-paths - Python value: $python" -ForegroundColor Cyan
-                            if ($python.Count -gt 0) {
-                                Write-Host "[DEBUG] /api/detect-paths - First element type: $($python[0].GetType().Name)" -ForegroundColor Cyan
-                                Write-Host "[DEBUG] /api/detect-paths - First Python Path: $($python[0].Path)" -ForegroundColor Cyan
-                            }
-                            $pythonPath = if ($python.Count -gt 0) { $python[0].Path } else { $null }
-                            Write-Host "[DEBUG] /api/detect-paths - Returning: $pythonPath" -ForegroundColor Cyan
+                            $inputData = Get-RequestBody -Context $context | ConvertFrom-Json
+                            $decision = Get-UiVersionDecision -InputData $inputData -Discover
                             Send-JsonResponse -Context $context -Data @{
-                                Python = $pythonPath
+                                Python = if ($decision.IsValid) { $decision.Candidate.Path }
+                                Message = $decision.Message
                             }
                         } elseif ($path -eq "/api/upload-source-archive") {
                             Invoke-UploadSourceArchiveHandler -Context $context

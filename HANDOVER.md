@@ -4,13 +4,13 @@
 
 PSUB0-A and PSUB0-B are complete on development branch `codex/psub-modernization`, based on reviewed main commit `41122ce2ce37478a8517015539cf121659e80a4f`. **PSUB1 is closed.** The baseline, provisioning, static artifact validation and PSUB1-C2 installer validation have been approved.
 
-The [PSUB2 implementation plan](documentation/PSUB2-IMPLEMENTATION-PLAN.md) is approved. [PSUB2-A](documentation/PSUB2-A-RESULTS.md) is approved. [PSUB2-B](documentation/PSUB2-B-RESULTS.md) implements verified archive intake and staged artifact validation and is ready for review. The qualification baseline uses Python.org Python `3.14.10` x64 as bootstrap. Shared CLI/GUI version handling and standard Python 3.13 qualification are later steps. Python 3.10 is legacy/EOL and outside mandatory qualification. [Python version status](https://devguide.python.org/versions/)
+The [PSUB2 implementation plan](documentation/PSUB2-IMPLEMENTATION-PLAN.md) is approved. [PSUB2-A](documentation/PSUB2-A-RESULTS.md) and [PSUB2-B implementation](documentation/PSUB2-B-RESULTS.md) are approved. [PSUB2-C](documentation/PSUB2-C-RESULTS.md) implements shared CLI/GUI version handling and is ready for review. The full 3.12.16 Windows reference build is deferred until after that review. Standard Python 3.13 remains behind step 4 qualification. Python 3.10 is legacy/EOL and outside mandatory qualification. [Python version status](https://devguide.python.org/versions/)
 
 The [PSUB0 technical audit](documentation/PSUB0-TECHNICAL-AUDIT.md) is the baseline for review. It includes the audited checkout and commit, complete Windows build flow, prioritized findings, execution options, proposed regression tests, and decisions still needed. Enterprise deployment qualification and hosted-runner capacity measurements are pending.
 
 The [PSUB1 Windows baseline plan](documentation/PSUB1-BASELINE-PLAN.md) records the original guest's toolchain and recovery state. The [PSUB1-B1 results](documentation/PSUB1-B1-RESULTS.md) record guest verification, updates, evaluation expiry, and the media-free `PSUB-Windows-Clean` disk checkpoint on the external SSD. Windows booted successfully from the new chain. Firmware and TPM state export and independent restore remain unverified. The original `PSUBmachine` and `LatestSnapshot1` remain the recovery environment.
 
-The [PSUB1-B2 results](documentation/PSUB1-B2-RESULTS.md) record installation, idempotency, and source-level compatibility for 3.11.18, 3.12.16 and 3.13.18. The candidate booted without installation media from `PSUB-Build-Provisioned`, the external child checkpoint of `PSUB-Windows-Clean`. The [provisioning instructions](provisioning/README.md) describe the pinned installer and verification procedure. The existing UI rejects 3.14 under its current allowlist.
+The [PSUB1-B2 results](documentation/PSUB1-B2-RESULTS.md) record installation, idempotency, and source-level compatibility for 3.11.18, 3.12.16 and 3.13.18. The candidate booted without installation media from `PSUB-Build-Provisioned`, the external child checkpoint of `PSUB-Windows-Clean`. The [provisioning instructions](provisioning/README.md) describe the pinned installer and verification procedure. PSUB2-C accepts the 3.14.10 x64 reference bootstrap for supported target pairs.
 
 The [PSUB1-C1 results](documentation/PSUB1-C1-RESULTS.md) record the signature-verified source, 37-minute CLI build, guest disk usage, Build Evidence, and static validation of the unsigned Windows bundle and 47 other collected files. The artifacts and raw evidence stay on the external SSD. Signing and publication require separate approval.
 
@@ -19,7 +19,7 @@ The [PSUB1-C2 results](documentation/PSUB1-C2-RESULTS.md) record checksum verifi
 ## Architecture and review priorities
 
 - The existing PowerShell CLI drives CPython's Windows compiler and packaging steps. The PowerShell operator UI launches the same CLI. The public landing page has its own build and test path.
-- Review the PSUB2-B verification gates for the two P0 findings before promoting automated release output.
+- Qualify the approved PSUB2-B validation flow on Windows after PSUB2-C review.
 - Use the PSUB1-C1 measurements and the proposed PSUB2 review gates to qualify unattended builds before selecting a hosted runner.
 - The technical review needs the enterprise artifact and signing policy, upgrade and target Windows requirements, and approved egress and package sources. [Audit open questions](documentation/PSUB0-TECHNICAL-AUDIT.md#open-questions-and-blockers)
 
@@ -29,7 +29,7 @@ Use the [release runbook](documentation/release_runbook.md), [secure build check
 
 **Standalone MSI installer** — Assess a separately distributable MSI for enterprise deployment. Define the installable scope, version and upgrade identity, silent installation and removal behavior, signing, and dependencies on the existing CPython bundle or component MSIs. Schedule this after the release artifact contract is agreed. This item is pending scope and approval.
 
-**Bootstrap and target support** — The PSUB2 proposal covers shared, validated CLI/GUI version handling and standard Python 3.13 x64. Qualify future bootstrap updates against each target's helpers, documentation, and end-to-end release build.
+**Bootstrap and target support** — Qualify standard Python 3.13 x64 in PSUB2 step 4. Qualify future bootstrap updates against each target's helpers, documentation, and end-to-end release build.
 
 **Windows qualification** — Exercise the PSUB2-B workflow on a fresh authorized 3.12.16 reference build to verify the Windows MSI metadata and WiX steps end to end. [PSUB2-B results](documentation/PSUB2-B-RESULTS.md)
 

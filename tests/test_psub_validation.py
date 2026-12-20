@@ -114,6 +114,16 @@ class SourceIntakeTests(unittest.TestCase):
             self.intake(expected="f" * 64)
         self.assertFalse((self.workspace / ROOT).exists())
 
+    def test_inspection_reports_verified_target_without_extracting(self):
+        write_source(self.archive)
+        expected = validation.file_digest(self.archive)
+        record = validation.inspect_source(self.archive, expected)
+        self.assertEqual(record["version"], VERSION)
+        self.assertEqual(record["actualSha256"], expected)
+        self.assertEqual(list(self.root.iterdir()), [self.archive])
+        with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
+            validation.inspect_source(self.archive, "f" * 64)
+
     def test_rejects_traversal_aliases_links_and_special_files(self):
         invalid = [
             ("../outside", None), ("/outside", None), ("D:/outside", None),

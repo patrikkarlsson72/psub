@@ -4,7 +4,7 @@ This runbook captures the repeatable workflow for building CPython security rele
 
 ## Scope
 
-Unattended archive intake accepts final CPython 3.11, 3.12 and 3.13 source releases for standard Windows x64 builds. Python 3.12.16 is the reference release. Python 3.13 end-to-end qualification is scheduled for PSUB2 step 4. Python 3.10 reached end-of-life and is available through the legacy manual source-directory workflow. It is excluded from mandatory qualification. [Python version status](https://devguide.python.org/versions/) · [PSUB2 plan](PSUB2-IMPLEMENTATION-PLAN.md)
+The unattended build policy allows final CPython 3.11 and 3.12 targets with an approved bootstrap pair. The reference pair is Python.org 3.14.10 x64 with target 3.12.16 x64. The archive validator can inspect 3.13 archives. The build remains gated until PSUB2 step 4 qualification. [Bootstrap policy](setup_bootstrap_python.md) Python 3.10 reached end-of-life and is available through the legacy manual source-directory workflow. It is excluded from mandatory qualification. [Python version status](https://devguide.python.org/versions/) · [PSUB2 plan](PSUB2-IMPLEMENTATION-PLAN.md)
 
 ## Unattended Windows PowerShell 5.1 build
 
@@ -56,7 +56,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 .\Script\Build-PythonRelease.ps1 -SourcePath $source -BootstrapPython $bootstrap -ReleaseRoot 'D:\r'
 ```
 
-The manual workflow uses the supplied tree and its venv. It keeps the existing output layout and optional evidence flags. Review the manual build's source and artifacts before distribution.
+The manual workflow uses the supplied tree and its venv. The target comes from `Include\patchlevel.h`. Omit `-BootstrapPython` to discover a compatible executable, or provide its full path to select it explicitly. It keeps the existing output layout and optional evidence flags. Review the manual build's source and artifacts before distribution.
 
 ## Preflight checks
 

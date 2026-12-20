@@ -34,13 +34,29 @@ $expected = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
 
 $releases = Join-Path $root 'public'
 $log = Join-Path $root 'mismatch.log'
-& $shell -NoProfile -NonInteractive -File $cli -Unattended -BootstrapPython $BootstrapPython `
+$cliBootstrap = $BootstrapPython
+if ($env:OS -ne 'Windows_NT') {
+    # Advertise a Windows identity for the CLI preflight fixture only.
+    $cliBootstrap = Join-Path $root 'python-fixture'
+    $realPython = (Resolve-Path -LiteralPath $BootstrapPython).ProviderPath
+    @"
+#!/bin/sh
+if [ "`$3" = "-c" ]; then
+    printf '%s\n' '{"implementation":"cpython","version":[3,14,10,"final",0],"platform":"win-amd64","bits":64}'
+    exit 0
+fi
+exec "$realPython" "`$@"
+"@ | Set-Content -LiteralPath $cliBootstrap -Encoding ASCII
+    & chmod +x $cliBootstrap
+    if ($LASTEXITCODE -ne 0) { throw 'Could not prepare bootstrap fixture.' }
+}
+& $shell -NoProfile -NonInteractive -File $cli -Unattended -BootstrapPython $cliBootstrap `
     -ArchivePath $archive -ExpectedSha256 ('0' * 64) -ReleaseRoot $releases -LogPath $log -BuildId mismatch
 $rawExit = $LASTEXITCODE
 $receipt = Get-Content -LiteralPath "$log.result.json" -Raw | ConvertFrom-Json
 if ($rawExit -ne 1 -or $receipt.exitCode -ne 1 -or $receipt.nativeExitCode -ne 1 -or
     $receipt.stage -ne 'source-intake' -or $receipt.message -notmatch 'mismatch' -or $receipt.releaseDirectory -or
-    -not (Test-Path -LiteralPath "$log.01-source-intake.stderr.log" -PathType Leaf)) {
+    -not (Get-ChildItem -LiteralPath $root -File -Filter 'mismatch.log.*-source-intake.stderr.log')) {
     throw 'Digest mismatch did not fail before the build.'
 }
 if (@(Get-ChildItem -LiteralPath $releases -Force | Where-Object Name -ne '.psub-work').Count) {

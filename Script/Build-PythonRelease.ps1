@@ -5,8 +5,8 @@ param(
     # Example: C:\src\Python-3.11.14\Python-3.11.14
     [string]$SourcePath = "C:\src\Python-3.11.14\Python-3.11.14",
 
-    # Python used to run build helper scripts (3.10 or 3.12 recommended, NOT 3.13)
-    [string]$BootstrapPython = "C:\Users\<User>\AppData\Local\Programs\Python\Python312\python.exe",
+    # Explicit Python executable. Manual builds can discover one for their target.
+    [string]$BootstrapPython = "",
 
     # Name of the documentation venv folder inside SourcePath
     [string]$VenvName = "doc-venv",
@@ -46,6 +46,8 @@ param(
     [ValidateRange(1, 86400)]
     [int]$StageTimeoutSeconds = 7200
 )
+
+. (Join-Path $PSScriptRoot "PythonVersionPolicy.ps1")
 
 $ErrorActionPreference = "Stop"
 $script:LogPath = $LogPath
@@ -135,6 +137,8 @@ function Write-BuildResult {
         failureKind = $script:FailureKind
         message = $Message
         logPath = $script:LogPath
+        bootstrapVersion = $bootstrap.Version
+        targetVersion = $targetVersion
         releaseDirectory = if ($Result -eq "success") { $ReleaseDir } else { $null }
         releaseZip = if ($Result -eq "success") { $zipPath } else { $null }
         durationSeconds = [int]((Get-Date) - $script:BuildStart).TotalSeconds
@@ -178,10 +182,7 @@ function Invoke-Cmd {
     if ($WorkingDirectory) {
         $info.WorkingDirectory = $WorkingDirectory
     }
-    $info.Arguments = ($Arguments | ForEach-Object {
-        # Quote Windows argv values, including embedded quotes and trailing backslashes.
-        '"' + ($_ -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
-    }) -join ' '
+    $info.Arguments = ConvertTo-PsubNativeArguments $Arguments
     if ($Command -match '\.(bat|cmd)$') {
         # cmd /s removes the outer pair. Keep the executable path quoted inside it.
         $info.FileName = $env:COMSPEC
@@ -255,16 +256,6 @@ function Invoke-Cmd {
         if ($stderr) { $stderr.Dispose() }
         $process.Dispose()
     }
-}
-
-function Test-IsWindowsAppsPythonAlias {
-    param([string]$Path)
-
-    if ([string]::IsNullOrWhiteSpace($Path)) {
-        return $false
-    }
-
-    return ($Path -match '(?i)\\AppData\\Local\\Microsoft\\WindowsApps\\python(?:3(?:\.\d+)?)?\.exe$')
 }
 
 function Get-VsWherePath {
@@ -476,71 +467,6 @@ function Import-VisualStudioEnvironment {
     $script:SelectedVisualStudio = $Install
 }
 
-function Get-ExpectedDocHelpFilename {
-    param([string]$SourceRoot)
-
-    $patchlevelPath = Join-Path $SourceRoot "Include\patchlevel.h"
-    if (-not (Test-Path $patchlevelPath)) {
-        return $null
-    }
-
-    $content = Get-Content $patchlevelPath -Raw
-    $major = ([regex]::Match($content, '#define\s+PY_MAJOR_VERSION\s+(\d+)')).Groups[1].Value
-    $minor = ([regex]::Match($content, '#define\s+PY_MINOR_VERSION\s+(\d+)')).Groups[1].Value
-    $micro = ([regex]::Match($content, '#define\s+PY_MICRO_VERSION\s+(\d+)')).Groups[1].Value
-    $level = ([regex]::Match($content, '#define\s+PY_RELEASE_LEVEL\s+(PY_RELEASE_LEVEL_[A-Z]+)')).Groups[1].Value
-    $serial = ([regex]::Match($content, '#define\s+PY_RELEASE_SERIAL\s+(\d+)')).Groups[1].Value
-
-    if (-not $major -or -not $minor -or -not $micro) {
-        return $null
-    }
-
-    $suffix = switch ($level) {
-        "PY_RELEASE_LEVEL_ALPHA" { "a$serial" }
-        "PY_RELEASE_LEVEL_BETA" { "b$serial" }
-        "PY_RELEASE_LEVEL_GAMMA" { "rc$serial" }
-        default { "" }
-    }
-
-    return "python$major$minor$micro$suffix.chm"
-}
-
-function Get-SourceVersionInfo {
-    param([string]$SourceRoot)
-
-    $patchlevelPath = Join-Path $SourceRoot "Include\patchlevel.h"
-    if (-not (Test-Path $patchlevelPath)) {
-        return $null
-    }
-
-    $content = Get-Content $patchlevelPath -Raw
-    $major = ([regex]::Match($content, '#define\s+PY_MAJOR_VERSION\s+(\d+)')).Groups[1].Value
-    $minor = ([regex]::Match($content, '#define\s+PY_MINOR_VERSION\s+(\d+)')).Groups[1].Value
-    $micro = ([regex]::Match($content, '#define\s+PY_MICRO_VERSION\s+(\d+)')).Groups[1].Value
-    $level = ([regex]::Match($content, '#define\s+PY_RELEASE_LEVEL\s+(PY_RELEASE_LEVEL_[A-Z]+)')).Groups[1].Value
-    $serial = ([regex]::Match($content, '#define\s+PY_RELEASE_SERIAL\s+(\d+)')).Groups[1].Value
-
-    if (-not $major -or -not $minor -or -not $micro) {
-        return $null
-    }
-
-    $suffix = switch ($level) {
-        "PY_RELEASE_LEVEL_ALPHA" { "a$serial" }
-        "PY_RELEASE_LEVEL_BETA" { "b$serial" }
-        "PY_RELEASE_LEVEL_GAMMA" { "rc$serial" }
-        default { "" }
-    }
-
-    return [pscustomobject]@{
-        Major = [int]$major
-        Minor = [int]$minor
-        Micro = [int]$micro
-        Version = "$major.$minor.$micro$suffix"
-        DocHelpFilename = "python$major$minor$micro$suffix.chm"
-        PreferHtmlDocs = (([int]$major -gt 3) -or (([int]$major -eq 3) -and ([int]$minor -ge 11)))
-    }
-}
-
 function Initialize-DocBuildCompatibility {
     param([string]$VenvPython)
 
@@ -560,7 +486,7 @@ function New-BuildReleaseDocumentation {
     )
 
     $docPath = Join-Path $SourceRoot "Doc"
-    $versionInfo = Get-SourceVersionInfo -SourceRoot $SourceRoot
+    $versionInfo = Get-PsubSourceVersion -SourceRoot $SourceRoot
     if (-not $versionInfo) {
         $errorMsg = "Could not determine source version from Include\patchlevel.h."
         Write-Err $errorMsg
@@ -730,12 +656,32 @@ try {
         throw "ReleaseRoot must be a filesystem path."
     }
     $ReleaseRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ReleaseRoot)
-    if (-not (Test-Path -LiteralPath $BootstrapPython -PathType Leaf) -or
-        (Test-IsWindowsAppsPythonAlias -Path $BootstrapPython)) {
-        throw "Use a real bootstrap Python executable. Path: '$BootstrapPython'."
+    if (-not $Unattended) {
+        if (-not (Test-Path -LiteralPath $SourcePath -PathType Container)) {
+            throw "SourcePath directory does not exist: '$SourcePath'."
+        }
+        $SourcePath = (Resolve-Path -LiteralPath $SourcePath).ProviderPath
+        $targetVersion = (Get-PsubSourceVersion -SourceRoot $SourcePath).Version
+        if (-not $targetVersion) { throw "Could not read the target version from Include/patchlevel.h." }
     }
-    $BootstrapPython = (Resolve-Path -LiteralPath $BootstrapPython).ProviderPath
-    if (Test-IsWindowsAppsPythonAlias -Path $BootstrapPython) { throw "WindowsApps bootstrap aliases are unsupported." }
+
+    Set-BuildStage "bootstrap" "Checking bootstrap Python..."
+    $probe = {
+        param($Executable, $ProbeArguments)
+        $result = Invoke-Cmd -Command $Executable -Arguments $ProbeArguments -AllowNonzero
+        @{ ExitCode = $result.ExitCode; Output = Get-Content -LiteralPath $result.StdoutPath -Raw }
+    }
+    if ($PSBoundParameters.ContainsKey("BootstrapPython")) {
+        $bootstrap = Get-PsubBootstrapPython -Path $BootstrapPython -Probe $probe
+    } else {
+        $bootstrap = Find-PsubBootstrapPython -TargetVersion $targetVersion | Select-Object -First 1
+        if (-not $bootstrap) { $bootstrap = Find-PsubBootstrapPython | Select-Object -First 1 }
+        if (-not $bootstrap) { throw "No compatible bootstrap Python was found. Provide -BootstrapPython." }
+        $bootstrap = Get-PsubBootstrapPython -Path $bootstrap.Path -Source $bootstrap.Source -Probe $probe
+    }
+    $BootstrapPython = $bootstrap.Path
+    $compatibility = Test-PsubVersionCompatibility -Bootstrap $bootstrap -TargetVersion $targetVersion -Unattended:$Unattended
+    if (-not $compatibility.IsValid) { throw $compatibility.Message }
 
     if ($Unattended) {
         Set-BuildStage "source-intake" "Verifying and extracting the source archive..."
@@ -758,12 +704,12 @@ try {
         $source | Add-Member -NotePropertyName runKey -NotePropertyValue $runKey
         $source | ConvertTo-Json | Set-Content -LiteralPath $sourceVerificationPath -Encoding UTF8
         Write-Info "Source SHA-256 verified: $($source.actualSha256)"
-    } else {
-        if (-not (Test-Path -LiteralPath $SourcePath -PathType Container)) {
-            throw "SourcePath directory does not exist: '$SourcePath'."
-        }
-        $SourcePath = (Resolve-Path -LiteralPath $SourcePath).ProviderPath
+        Set-BuildStage "version-policy" "Checking the verified target and bootstrap pair..."
+        $targetVersion = $source.version
+        $compatibility = Test-PsubVersionCompatibility -Bootstrap $bootstrap -TargetVersion $targetVersion -Unattended
+        if (-not $compatibility.IsValid) { throw $compatibility.Message }
     }
+    Write-Info $compatibility.Message
 
     $PcbuildPath = Join-Path $SourcePath "PCbuild"
     $MsiToolsPath = Join-Path $SourcePath "Tools\msi"
@@ -837,13 +783,6 @@ try {
         $commitHash = ""
     }
 
-    Set-BuildStage "bootstrap" "Checking bootstrap Python..."
-    $bootstrapProbe = Invoke-Cmd -Command $BootstrapPython -Arguments @("--version")
-    $bootstrapVersion = (Get-Content -LiteralPath $bootstrapProbe.StdoutPath, $bootstrapProbe.StderrPath -Raw | Out-String).Trim()
-    if ($bootstrapVersion -notmatch '^Python\s+\d+\.\d+') {
-        throw "Bootstrap Python could not report its version at '$BootstrapPython'."
-    }
-
     $msvcInfo = ""
     try {
         $clCmd = Get-Command cl.exe -ErrorAction SilentlyContinue
@@ -859,7 +798,9 @@ try {
         StartTime = $script:BuildStart.ToString("o")
         SourcePath = $SourcePath
         BootstrapPython = $BootstrapPython
-        BootstrapVersion = $bootstrapVersion
+        BootstrapVersion = $bootstrap.Version
+        BootstrapArchitecture = $bootstrap.Architecture
+        TargetVersion = $targetVersion
         WinSdkVersion = $WinSdkVersion
         MsvcToolset = $msvcInfo
         VisualStudioPath = if ($script:SelectedVisualStudio) { $script:SelectedVisualStudio.Path } else { "" }

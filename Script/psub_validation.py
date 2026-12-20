@@ -11,6 +11,7 @@ import sys
 import tarfile
 import xml.etree.ElementTree as ET
 import zipfile
+from contextlib import contextmanager
 from pathlib import Path
 
 
@@ -104,29 +105,52 @@ def source_members(archive, is_zip):
     require(set(SOURCE_FILES) <= files, f"Archive is missing source files: {set(SOURCE_FILES) - files}")
 
 
-def intake(archive_path, expected, workspace, venv_name):
+@contextmanager
+def verified_source(stream, archive_name, expected):
     require(re.fullmatch(r"[a-fA-F0-9]{64}", expected), "Expected SHA-256 must have 64 hex digits")
+    name = archive_name.lower()
+    require(name.endswith((".tar.xz", ".tar.gz", ".tgz", ".zip")),
+            "Source archive must be .tar.xz, .tar.gz, .tgz, or .zip")
+    actual = digest(stream)
+    require(actual == expected.lower(), f"Source SHA-256 mismatch (got {actual})")
+    stream.seek(0)
+    is_zip = name.endswith(".zip")
+    with (zipfile.ZipFile(stream) if is_zip else tarfile.open(fileobj=stream, mode="r:*")) as archive:
+        read_file = archive.open if is_zip else archive.extractfile
+        members = list(source_members(archive, is_zip))
+        root = members[0][1][0]
+        version = root.removeprefix("Python-")
+        header_member = next(entry for entry, parts, _ in members if parts[1:] == ("Include", "patchlevel.h"))
+        with read_file(header_member) as header_stream:
+            header = header_stream.read(64 * 1024).decode("utf-8")
+        fields = [re.search(rf"^\s*#define\s+PY_{field}_VERSION\s+(\d+)\b", header, re.M)
+                  for field in ("MAJOR", "MINOR", "MICRO")]
+        require(all(fields) and ".".join(field[1] for field in fields) == version
+                and re.search(r"^\s*#define\s+PY_RELEASE_LEVEL\s+PY_RELEASE_LEVEL_FINAL\b", header, re.M),
+                "Archive root does not match the final version in Include/patchlevel.h")
+        record = {"archiveName": archive_name, "expectedSha256": expected.lower(),
+                  "actualSha256": actual, "verification": "sha256-matched", "version": version}
+        yield record, members, read_file
+
+
+def inspect_source(archive_path, expected):
+    """Report the target to the GUI without preparing or building a source tree."""
+    with archive_path.open("rb") as stream, verified_source(stream, archive_path.name, expected) as inspection:
+        return inspection[0]
+
+
+def intake(archive_path, expected, workspace, venv_name):
     require(re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,63}", venv_name),
             "Use a simple documentation venv name")
     member_parts(venv_name)
     require(not workspace.exists(), f"Workspace already exists: {workspace}")
     workspace.mkdir()
-    original_name = archive_path.name
-    lower_name = original_name.lower()
-    require(lower_name.endswith((".tar.xz", ".tar.gz", ".tgz", ".zip")),
-            "Source archive must be .tar.xz, .tar.gz, .tgz, or .zip")
-    is_zip = lower_name.endswith(".zip")
     # Hash and extract the same private snapshot, using the same open handle.
     snapshot = workspace / "source-archive"
     with snapshot.open("x+b") as copy, archive_path.open("rb") as original:
         shutil.copyfileobj(original, copy, length=1024 * 1024)
         copy.seek(0)
-        actual = digest(copy)
-        require(actual == expected.lower(), f"Source SHA-256 mismatch (got {actual})")
-        copy.seek(0)
-        archive = zipfile.ZipFile(copy) if is_zip else tarfile.open(fileobj=copy, mode="r:*")
-        with archive:
-            members = list(source_members(archive, is_zip))
+        with verified_source(copy, archive_path.name, expected) as (record, members, read_file):
             root = members[0][1][0]
             require(
                 all(len(parts) == 1 or parts[1].casefold() != venv_name.casefold()
@@ -139,21 +163,9 @@ def intake(archive_path, expected, workspace, venv_name):
                     target.mkdir(parents=True, exist_ok=True)
                 else:
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    stream = archive.open(entry) if is_zip else archive.extractfile(entry)
-                    with stream, target.open("xb") as output:
+                    with read_file(entry) as stream, target.open("xb") as output:
                         shutil.copyfileobj(stream, output, length=1024 * 1024)
-
-    source = workspace / root
-    version = root.removeprefix("Python-")
-    header = (source / "Include" / "patchlevel.h").read_text(encoding="utf-8")
-    fields = [re.search(rf"^\s*#define\s+PY_{field}_VERSION\s+(\d+)\b", header, re.M)
-              for field in ("MAJOR", "MINOR", "MICRO")]
-    require(all(fields) and ".".join(field[1] for field in fields) == version
-            and re.search(r"^\s*#define\s+PY_RELEASE_LEVEL\s+PY_RELEASE_LEVEL_FINAL\b", header, re.M),
-            "Archive root does not match the final version in Include/patchlevel.h")
-    return {"archiveName": original_name, "expectedSha256": expected.lower(),
-            "actualSha256": actual, "verification": "sha256-matched",
-            "sourcePath": str(source), "version": version}
+    return dict(record, sourcePath=str(workspace / root))
 
 
 def plain_file(path):
@@ -310,6 +322,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     for name, arguments in {
+        "inspect-source": ("archive_path", "expected"),
         "intake": ("archive_path", "expected", "workspace", "venv_name"),
         "stage": ("source", "staged"),
         "packages": ("staged", "version", "runtime"),
@@ -321,7 +334,9 @@ def main():
             command.add_argument(arg, type=str if arg in {"expected", "venv_name", "version"} else Path)
     args = parser.parse_args()
     try:
-        if args.command == "intake":
+        if args.command == "inspect-source":
+            print(json.dumps(inspect_source(args.archive_path, args.expected)))
+        elif args.command == "intake":
             print(json.dumps(intake(args.archive_path, args.expected, args.workspace, args.venv_name)))
         elif args.command == "stage":
             stage_output(args.source, args.staged)

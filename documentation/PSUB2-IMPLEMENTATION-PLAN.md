@@ -1,6 +1,6 @@
 # PSUB2 — Unattended builds and Python 3.13
 
-**Status** · Approved. PSUB2-A (step 1) is approved. PSUB2-B implements step 2 and is ready for review. [PSUB2-A results](PSUB2-A-RESULTS.md) · [PSUB2-B results](PSUB2-B-RESULTS.md)
+**Status** · Approved. PSUB2-A and PSUB2-B implementation are approved. PSUB2-C implements step 3 and is ready for review. The full 3.12.16 Windows reference build is deferred until after PSUB2-C review. [PSUB2-A results](PSUB2-A-RESULTS.md) · [PSUB2-B results](PSUB2-B-RESULTS.md) · [PSUB2-C results](PSUB2-C-RESULTS.md)
 
 ## Baseline and scope
 

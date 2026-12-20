@@ -15,6 +15,8 @@ param(
     [string]$ArtifactValidationPath = ""
 )
 
+. (Join-Path $PSScriptRoot "PythonVersionPolicy.ps1")
+
 $ErrorActionPreference = "Stop"
 
 function Resolve-RequiredPath {
@@ -86,35 +88,6 @@ function Get-LatestReleaseDirectory {
     return $latest.FullName
 }
 
-function Get-PatchlevelVersion {
-    param([string]$SourceRoot)
-
-    $patchlevelPath = Join-Path $SourceRoot "Include\patchlevel.h"
-    if (-not (Test-Path -LiteralPath $patchlevelPath)) {
-        return ""
-    }
-
-    $content = Get-Content -LiteralPath $patchlevelPath -Raw
-    $major = ([regex]::Match($content, '#define\s+PY_MAJOR_VERSION\s+(\d+)')).Groups[1].Value
-    $minor = ([regex]::Match($content, '#define\s+PY_MINOR_VERSION\s+(\d+)')).Groups[1].Value
-    $micro = ([regex]::Match($content, '#define\s+PY_MICRO_VERSION\s+(\d+)')).Groups[1].Value
-    $level = ([regex]::Match($content, '#define\s+PY_RELEASE_LEVEL\s+(PY_RELEASE_LEVEL_[A-Z]+)')).Groups[1].Value
-    $serial = ([regex]::Match($content, '#define\s+PY_RELEASE_SERIAL\s+(\d+)')).Groups[1].Value
-
-    if (-not $major -or -not $minor -or -not $micro) {
-        return ""
-    }
-
-    $suffix = switch ($level) {
-        "PY_RELEASE_LEVEL_ALPHA" { "a$serial" }
-        "PY_RELEASE_LEVEL_BETA" { "b$serial" }
-        "PY_RELEASE_LEVEL_GAMMA" { "rc$serial" }
-        default { "" }
-    }
-
-    return "$major.$minor.$micro$suffix"
-}
-
 function Get-PipFreezeOutput {
     param([string]$PythonPath)
 
@@ -156,7 +129,7 @@ $resolvedReleaseDir = if ($ReleaseDir) {
 
 $strict = [bool]($SourceVerificationPath -or $ArtifactValidationPath -or $PublishedReleaseDir)
 $sourceVerification = $artifactValidation = $null
-$sourceVersion = Get-PatchlevelVersion -SourceRoot $resolvedSourcePath
+$sourceVersion = (Get-PsubSourceVersion -SourceRoot $resolvedSourcePath).Version
 if ($strict) {
     $sourceVerification = Get-Content -LiteralPath $SourceVerificationPath -Raw | ConvertFrom-Json
     $artifactValidation = Get-Content -LiteralPath $ArtifactValidationPath -Raw | ConvertFrom-Json
