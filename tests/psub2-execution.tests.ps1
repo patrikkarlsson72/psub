@@ -27,10 +27,10 @@ function Assert-Equal($Actual, $Expected, $Label) {
 }
 
 function New-Fixture {
-    param([string]$Name, [int]$Minor, [string]$ExternalBody, [string]$MsiBody)
+    param([string]$Name, [int]$Minor = 11, [int]$Patch = 18, [string]$ExternalBody, [string]$MsiBody)
 
     $run = Join-Path $root $Name
-    $source = Join-Path $run "Python-3.$Minor.99"
+    $source = Join-Path $run "Python-3.$Minor.$Patch"
     foreach ($directory in @('PCbuild\amd64\en-us', 'Tools\msi', 'Doc', 'Include')) {
         New-Item -ItemType Directory -Path (Join-Path $source $directory) -Force | Out-Null
     }
@@ -39,7 +39,8 @@ function New-Fixture {
     Set-Content -LiteralPath (Join-Path $source 'Include\patchlevel.h') -Encoding ASCII -Value @"
 #define PY_MAJOR_VERSION 3
 #define PY_MINOR_VERSION $Minor
-#define PY_MICRO_VERSION 99
+#define PY_MICRO_VERSION $Patch
+#define PY_RELEASE_LEVEL PY_RELEASE_LEVEL_FINAL
 "@
     $batches = @{
         'PCbuild\get_externals.bat' = $ExternalBody
@@ -60,7 +61,7 @@ if not "%1"=="$(if ($Minor -eq 10) { 'htmlhelp' } else { 'html' })" exit /b 75
 if "%1"=="htmlhelp" (
     if not exist "%HTMLHELP%" exit /b 76
     mkdir build\htmlhelp
-    echo fake help>build\htmlhelp\python3${Minor}99.chm
+    echo fake help>build\htmlhelp\python3${Minor}${Patch}.chm
 ) else (
     mkdir build\html
     echo fake docs>build\html\index.html
@@ -102,27 +103,27 @@ function Assert-Result($Receipt, $Result, $Stage, $NativeCode) {
     Write-Host "PASS $($Receipt.buildId)"
 }
 
-$pass = New-Fixture -Name 'html-success' -Minor 11 -ExternalBody 'exit /b 0' -MsiBody 'exit /b 0'
+$pass = New-Fixture -Name 'html-success' -ExternalBody 'exit /b 0' -MsiBody 'exit /b 0'
 Assert-Result (Invoke-Fixture $pass) 'success' 'complete' $null
 $inventory = Get-ChildItem -LiteralPath (Join-Path $pass.Run 'release') -Filter 'pip-freeze.txt' -Recurse
 if (-not ($inventory | Select-String -Pattern '^Sphinx==')) { throw 'Sphinx version missing from evidence.' }
 
 if ($IncludeLegacy) {
-    $legacy = New-Fixture -Name 'chm-success' -Minor 10 -ExternalBody 'exit /b 0' -MsiBody 'exit /b 0'
+    $legacy = New-Fixture -Name 'chm-success' -Minor 10 -Patch 22 -ExternalBody 'exit /b 0' -MsiBody 'exit /b 0'
     Assert-Result (Invoke-Fixture $legacy) 'success' 'complete' $null
 }
 
-$native = New-Fixture -Name 'native-failure' -Minor 11 -ExternalBody ('echo native stdout' + "`r`n" + 'echo native stderr 1>&2' + "`r`n" + 'exit /b 37') -MsiBody 'exit /b 0'
+$native = New-Fixture -Name 'native-failure' -ExternalBody ('echo native stdout' + "`r`n" + 'echo native stderr 1>&2' + "`r`n" + 'exit /b 37') -MsiBody 'exit /b 0'
 Assert-Result (Invoke-Fixture $native) 'failed' 'pcbuild-externals' 37
 foreach ($stream in @('stdout', 'stderr')) {
     $streamLog = Get-ChildItem -LiteralPath $native.Run -Filter "*pcbuild-externals.$stream.log"
     if (-not ($streamLog | Select-String -SimpleMatch "native $stream")) { throw "Missing $stream diagnostics." }
 }
 
-$msi = New-Fixture -Name 'msi-failure-text' -Minor 11 -ExternalBody 'exit /b 0' -MsiBody ('echo Build FAILED. 1>&2' + "`r`n" + 'exit /b 0')
+$msi = New-Fixture -Name 'msi-failure-text' -ExternalBody 'exit /b 0' -MsiBody ('echo Build FAILED. 1>&2' + "`r`n" + 'exit /b 0')
 Assert-Result (Invoke-Fixture $msi) 'failed' 'msi' 0
 
-$timeout = New-Fixture -Name 'native-timeout' -Minor 11 -ExternalBody @'
+$timeout = New-Fixture -Name 'native-timeout' -ExternalBody @'
 echo before timeout
 powershell.exe -NoProfile -NonInteractive -Command "$PID | Set-Content timeout-worker.txt; Start-Sleep -Seconds 120"
 '@ -MsiBody 'exit /b 0'
@@ -134,7 +135,7 @@ if (-not ($timeoutLog | Select-String -SimpleMatch 'before timeout')) { throw 'M
 $workerId = Get-Content -LiteralPath (Join-Path $timeout.Source 'PCbuild\timeout-worker.txt')
 if (Get-Process -Id $workerId -ErrorAction SilentlyContinue) { throw 'Timed-out descendant is still running.' }
 
-$evidence = New-Fixture -Name 'evidence-write-failure' -Minor 11 -ExternalBody 'exit /b 0' -MsiBody 'exit /b 0'
+$evidence = New-Fixture -Name 'evidence-write-failure' -ExternalBody 'exit /b 0' -MsiBody 'exit /b 0'
 # The existing collection path copies this file where evidence must create a directory.
 Set-Content -LiteralPath (Join-Path $evidence.Source 'PCbuild\amd64\en-us\_evidence') -Value 'blocking file'
 Assert-Result (Invoke-Fixture $evidence) 'failed' 'evidence' 1
