@@ -7,7 +7,8 @@ param(
     [string]$ReleaseRoot = "C:\python-releases",
     [string]$ReleaseDir = "",
     [string]$BootstrapPython = "",
-    [string]$VenvName = "doc-venv"
+    [string]$VenvName = "doc-venv",
+    [switch]$RequireDocumentationVersions
 )
 
 $ErrorActionPreference = "Stop"
@@ -43,7 +44,12 @@ function Get-CommandOutputOrEmpty {
     )
 
     try {
-        return ((& $Command @Arguments 2>&1) | Out-String).Trim()
+        $ErrorActionPreference = "Continue"
+        $output = & $Command @Arguments 2>$null
+        if ($LASTEXITCODE -eq 0) {
+            return ($output | Out-String).Trim()
+        }
+        return ""
     } catch {
         return ""
     }
@@ -111,7 +117,7 @@ function Get-PipFreezeOutput {
         return ""
     }
 
-    return Get-CommandOutputOrEmpty -Command $PythonPath -Arguments @("-m", "pip", "freeze")
+    return Get-CommandOutputOrEmpty -Command $PythonPath -Arguments @("-m", "pip", "freeze", "--all")
 }
 
 function ConvertTo-HtmlSafeText {
@@ -183,8 +189,8 @@ $venvPythonVersion = if (Test-Path -LiteralPath $venvPythonPath) {
     ""
 }
 
-$pipVersion = if (Test-Path -LiteralPath $pipPath) {
-    Get-CommandOutputOrEmpty -Command $pipPath -Arguments @("--version")
+$pipVersion = if (Test-Path -LiteralPath $venvPythonPath) {
+    Get-CommandOutputOrEmpty -Command $venvPythonPath -Arguments @("-m", "pip", "--version")
 } else {
     ""
 }
@@ -196,6 +202,10 @@ $sphinxVersion = if (Test-Path -LiteralPath $sphinxBuildPath) {
 }
 
 $pipFreeze = Get-PipFreezeOutput -PythonPath $venvPythonPath
+if ($RequireDocumentationVersions -and (-not $bootstrapVersion -or -not $venvPythonVersion -or
+    -not $pipVersion -or -not $sphinxVersion -or -not $pipFreeze)) {
+    throw "Required version probes or package inventory for the documentation venv are missing."
+}
 
 $artifactFiles = Get-ChildItem -LiteralPath $resolvedReleaseDir -Recurse -File |
     Where-Object { $_.FullName -notlike "$evidenceDir*" }

@@ -1286,10 +1286,10 @@ function Clear-BuildStatus {
             continue
         }
 
-        if ($entry.StartTime -lt $threshold) {
-            if ($entry.StatusFile -and (Test-Path $entry.StatusFile)) {
-                Remove-Item -Path $entry.StatusFile -Force -ErrorAction SilentlyContinue
-            }
+        if (-not $entry.Result -and $entry.Process.HasExited) {
+            Get-BuildChildResult -BuildInfo $entry -BuildId $id | Out-Null
+        }
+        if ($entry.CompletedAt -and $entry.CompletedAt -lt $threshold) {
             $script:BuildStatus.Remove($id) | Out-Null
         }
     }
@@ -1729,66 +1729,31 @@ function Invoke-BuildHandler {
         return
     }
 
-    $timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
     $buildId = [guid]::NewGuid().ToString()
     $logsDir = Join-Path $PSScriptRoot "..\logs"
-    if (-not (Test-Path $logsDir)) {
-        New-Item -ItemType Directory -Path $logsDir -Force | Out-Null
-    }
-    $batchFile = Join-Path $logsDir "python-build-$timestamp-$buildId.bat"
-    $statusFile = Join-Path $logsDir "python-build-status-$buildId.txt"
     $logPath = Join-Path $logsDir "build-$buildId.log"
-
-    $script:BuildStatus[$buildId] = @{
-        Status = "running"
-        StartTime = Get-Date
-        StatusFile = $statusFile
-        LogPath = $logPath
-    }
-
-    $batchContent = @"
-@echo off
-title Python Build - %TIME%
-color 0A
-echo ========================================
-echo Python Build Started
-echo ========================================
-echo.
-echo Setting up Visual Studio environment...
-call "$vcvarsPath"
-if errorlevel 1 (
-    echo.
-    echo ERROR: Failed to set up Visual Studio environment
-    echo failed > "$statusFile"
-    pause
-    exit /b 1
-)
-echo.
-echo Visual Studio environment ready
-echo.
-echo Starting build...
-echo.
-powershell.exe -NoProfile -File "$BuildScriptPath" -SourcePath "$($data.SourcePath)" -BootstrapPython "$bootstrapPythonPath" -VenvName "$venvName" -ReleaseRoot "$releaseRoot" -WinSdkVersion "$winSdkVersion" -BuildId "$buildId" -LogPath "$logPath"
-echo.
-if errorlevel 1 (
-    echo ========================================
-    echo BUILD FAILED
-    echo ========================================
-    echo failed > "$statusFile"
-) else (
-    echo ========================================
-    echo BUILD SUCCEEDED
-    echo ========================================
-    echo success > "$statusFile"
-)
-echo.
-echo Press any key to close this window...
-pause >nul
-"@
+    $statusPath = "$logPath.result.json"
+    $windowsPowerShell = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
 
     try {
-        Set-Content -Path $batchFile -Value $batchContent -Encoding ASCII
-        Start-Process -FilePath "cmd.exe" -ArgumentList @("/c", "`"$batchFile`"")
+        $arguments = @(
+            "-NoProfile", "-NonInteractive", "-File", $BuildScriptPath, "-Unattended",
+            "-SourcePath", $data.SourcePath, "-BootstrapPython", $bootstrapPythonPath,
+            "-VenvName", $venvName, "-ReleaseRoot", $releaseRoot, "-WinSdkVersion", $winSdkVersion,
+            "-BuildId", $buildId, "-LogPath", $logPath, "-StatusPath", $statusPath
+        )
+        $commandLine = ($arguments | ForEach-Object {
+            '"' + ($_ -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
+        }) -join ' '
+        $process = Start-Process -FilePath $windowsPowerShell -ArgumentList $commandLine -PassThru
+        # Keep the original process handle available after the external console closes.
+        $null = $process.Handle
+        $script:BuildStatus[$buildId] = @{
+            StatusFile = $statusPath
+            LogPath = $logPath
+            Process = $process
+            Result = $null
+        }
     } catch {
         Send-JsonResponse -Context $Context -Data @{
             Success = $false
@@ -1808,6 +1773,58 @@ pause >nul
 
 # --- Build status and log endpoints ----------------------------------------
 
+function Get-BuildChildResult {
+    param([hashtable]$BuildInfo, [string]$BuildId)
+
+    if ($BuildInfo.Result) { return $BuildInfo.Result }
+    if (-not $BuildInfo.Process.HasExited) {
+        return @{ Status = "running"; Message = "Build is still running"; LogPath = $BuildInfo.LogPath }
+    }
+
+    $processExit = $null
+    $receipt = $null
+    try {
+        $processExit = $BuildInfo.Process.ExitCode
+        if ($null -ne $processExit) {
+            $receipt = Get-Content -LiteralPath $BuildInfo.StatusFile -Raw | ConvertFrom-Json
+        }
+    } catch {
+        # The child may have been closed before it could publish a result.
+    }
+
+    $result = @{
+        Status = "failed"
+        Message = "Build process exited without a valid result. It may have been interrupted."
+        Stage = "child"
+        ProcessExitCode = $processExit
+        StageExitCode = $null
+        LogPath = $BuildInfo.LogPath
+    }
+    if ($receipt -and $receipt.buildId -eq $BuildId -and $receipt.stage -and
+        $null -ne $receipt.exitCode -and $receipt.exitCode -eq $processExit) {
+        if ($processExit -eq 0 -and $receipt.result -eq "success" -and $receipt.stage -eq "complete") {
+            $result.Status = "success"
+            $result.Message = "Build completed successfully"
+            $result.Stage = $receipt.stage
+        } elseif ($processExit -ne 0 -and $receipt.result -eq "failed") {
+            $result.Stage = $receipt.stage
+            $result.StageExitCode = $receipt.nativeExitCode
+            $result.Message = "Build failed in $($receipt.stage). $($receipt.message)"
+        }
+    }
+    $BuildInfo.Result = $result
+    $BuildInfo.CompletedAt = Get-Date
+    $BuildInfo.Process.Dispose()
+    $BuildInfo.Process = $null
+    try {
+        $json = $result | ConvertTo-Json -Compress
+        Add-Content -LiteralPath $BuildInfo.LogPath -Value "Child result $json" -Encoding UTF8
+    } catch {
+        Write-Info "Could not log child result: $($_.Exception.Message)"
+    }
+    return $result
+}
+
 function Invoke-BuildStatusHandler {
     param(
         [System.Net.HttpListenerContext]$Context,
@@ -1824,39 +1841,8 @@ function Invoke-BuildStatusHandler {
         return
     }
     
-    $buildInfo = $script:BuildStatus[$BuildId]
-    $statusFile = $buildInfo.StatusFile
-    
-    $logPath = $buildInfo.LogPath
-    $lastErrorSnippet = $null
-    if ($logPath -and (Test-Path $logPath)) {
-        try {
-            $lastErrorSnippet = Get-Content -Path $logPath -Tail 100 | Select-String -Pattern 'FAIL|ERROR' | Select-Object -Last 1 | ForEach-Object { $_.Line }
-        } catch {
-            $lastErrorSnippet = $null
-        }
-    }
-
-    if (Test-Path $statusFile) {
-        $status = Get-Content $statusFile -Raw
-        $status = $status.Trim()
-        
-        $script:BuildStatus[$BuildId].Status = $status
-        
-        Send-JsonResponse -Context $Context -Data @{
-            Status = $status
-            Message = if ($status -eq "success") { "Build completed successfully" } else { "Build failed" }
-            LogPath = $logPath
-            LastErrorSnippet = $lastErrorSnippet
-        }
-    } else {
-        Send-JsonResponse -Context $Context -Data @{
-            Status = "running"
-            Message = "Build is still running"
-            LogPath = $logPath
-            LastErrorSnippet = $lastErrorSnippet
-        }
-    }
+    $result = Get-BuildChildResult -BuildInfo $script:BuildStatus[$BuildId] -BuildId $BuildId
+    Send-JsonResponse -Context $Context -Data $result
 }
 
 function Invoke-BuildLogHandler {
@@ -2951,15 +2937,14 @@ function Get-HtmlUI {
                         btn.textContent = 'Start Build (Opens New Window)';
                         btn.style.background = '';
                     }, 5000);
-                } else if (data.Status === 'failed') {
+                } else {
                     btn.textContent = 'Build Failed';
                     btn.style.background = 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)';
                     btn.disabled = false;
-                    const extraError = data.LastErrorSnippet ? (' Last error: ' + data.LastErrorSnippet) : '';
-                    showAlert('Build failed. Check terminal window/log for details.' + extraError, 'error');
-                    const failMsg = data.LastErrorSnippet
-                        ? ('Last result: Failed. ' + data.LastErrorSnippet)
-                        : 'Last result: Failed. Open latest log for details.';
+                    const processExit = data.ProcessExitCode == null ? '' : ' Process exit code ' + data.ProcessExitCode + '.';
+                    const stageExit = data.StageExitCode == null ? '' : ' Stage exit code ' + data.StageExitCode + '.';
+                    const failMsg = (data.Message || 'Build failed. Open latest log for details.') + processExit + stageExit;
+                    showAlert(failMsg, 'error');
                     setInlineBuildStatus('failed', failMsg);
                     clearInterval(buildStatusInterval);
                     buildStatusInterval = null;

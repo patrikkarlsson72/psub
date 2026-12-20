@@ -17,14 +17,48 @@ This runbook captures the repeatable workflow for building CPython security rele
 - `PCbuild`
 - `Tools\msi`
 - `Doc\requirements.txt`
-6. Run PSUB build script:
-`.\Script\Build-PythonRelease.ps1 -SourcePath "C:\src\Python-<version>\Python-<version>"`
+6. Prepare the documentation venv with the bootstrap interpreter, then run the [unattended build](#unattended-windows-powershell-51-build).
 7. Validate artifacts and archive evidence.
+
+## Unattended Windows PowerShell 5.1 build
+
+The following example uses the Python.org bootstrap and SDK from the 3.12.16 reference build. Start with a verified, freshly extracted source tree and use new log and result paths for each run. Keep the workspace, release output and logs on the build storage volume.
+
+```powershell
+$source = 'C:\src\Python-3.12.16\Python-3.12.16'
+$bootstrap = 'C:\Program Files\Python314\python.exe'
+$buildId = [guid]::NewGuid().ToString()
+$log = "C:\build-logs\python-3.12.16-$buildId.log"
+& $bootstrap -m venv (Join-Path $source 'doc-venv')
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned `
+    -File .\Script\Build-PythonRelease.ps1 `
+    -Unattended -SourcePath $source -BootstrapPython $bootstrap -VenvName doc-venv `
+    -WinSdkVersion 10.0.26100.0 -ReleaseRoot 'C:\python-releases' `
+    -BuildId $buildId -LogPath $log
+$buildExitCode = $LASTEXITCODE
+if ($buildExitCode -ne 0) { exit $buildExitCode }
+try {
+    $receipt = Get-Content -LiteralPath "$log.result.json" -Raw -ErrorAction Stop | ConvertFrom-Json
+    if ($receipt.buildId -eq $buildId -and $receipt.result -eq 'success' -and
+        $receipt.stage -eq 'complete' -and $receipt.exitCode -eq 0) { exit 0 }
+} catch {
+    Write-Error "Build receipt could not be read. See $log." -ErrorAction Continue
+}
+exit 1
+```
+
+Save the child exit code immediately. Accept the execution result when the code is `0` and the matching JSON receipt reports `result: success` and `stage: complete`. The receipt defaults to `<LogPath>.result.json` and can be set with `-StatusPath`. The main log links to per-command stdout and stderr logs. The receipt gives the failing stage and raw native exit code when available. `-StageTimeoutSeconds` sets the limit for each native command and defaults to 7200 seconds. A timeout, an interrupted child or a missing receipt is a failed run. Keep its logs and any partial output for diagnosis.
+
+Unattended runs require successful local Build Evidence capture. Documentation builds use the documentation venv for Python, Sphinx and their package installs. Evidence records the venv interpreter, pip, Sphinx and installed package versions. The existing CLI flags for optional evidence remain available for manual builds. The GUI opens its child in a separate console and reports the terminal result and exit code in the browser. The console closes when the child exits. Use the GUI log link for retained diagnostics.
+
+The release review still includes source verification and artifact validation. [Secure build checklist](secure_build_checklist.md)
 
 ## Preflight checks
 
-- Git available: `git --version` (recommended, not required)
-- Bootstrap Python available: 3.10 or 3.12
+- Git available on PATH for installer packaging (`git --version`)
+- Bootstrap Python available for the selected execution path. The reference CLI build uses Python.org 3.14.10 x64.
 - Visual Studio 2022 Professional (recommended) or Visual Studio 2019 with C++ workload/toolchains installed
 - Windows SDK available (10.0.19041.0 or later; Windows 10 SDK or Windows 11 SDK)
 - Record the actual SDK version used if PSUB falls forward to a newer installed version
@@ -75,7 +109,7 @@ If the source tree comes from an extracted `python.org` archive rather than a Gi
 - Final PSUB release zip name, expected in the form `Python-<version>_<timestamp>.zip`
 - Any warnings/errors and final disposition
 
-`Build-PythonRelease.ps1` now captures this evidence automatically after a successful build by default.
+`Build-PythonRelease.ps1` automatically captures local build metadata, package versions and artifact hashes by default. Keep the separate source verification records with the build receipt and logs.
 
 If you need to rerun the capture manually or collect evidence separately, run:
 

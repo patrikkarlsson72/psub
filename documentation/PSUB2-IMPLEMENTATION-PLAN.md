@@ -1,6 +1,6 @@
 # PSUB2 — Unattended builds and Python 3.13
 
-**Status** · Proposed for review. Implementation requires milestone approval.
+**Status** · Approved. PSUB2-A covers step 1 and its applicable review gates. [PSUB2-A results](PSUB2-A-RESULTS.md)
 
 ## Baseline and scope
 
