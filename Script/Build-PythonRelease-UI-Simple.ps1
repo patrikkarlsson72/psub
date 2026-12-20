@@ -3064,8 +3064,9 @@ function Start-WebServer {
                         } elseif ($path -eq "/api/detect-paths") {
                             $inputData = Get-RequestBody -Context $context | ConvertFrom-Json
                             $decision = Get-UiVersionDecision -InputData $inputData -Discover
+                            $pythonPath = if ($decision.IsValid) { $decision.Candidate.Path } else { $null }
                             Send-JsonResponse -Context $context -Data @{
-                                Python = if ($decision.IsValid) { $decision.Candidate.Path }
+                                Python = $pythonPath
                                 Message = $decision.Message
                             }
                         } elseif ($path -eq "/api/upload-source-archive") {

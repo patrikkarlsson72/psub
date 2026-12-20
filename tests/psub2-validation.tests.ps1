@@ -29,7 +29,21 @@ foreach ($fixture in @('PCbuild/build.bat','PCbuild/get_externals.bat','Tools/ms
     'Fixture only' | Set-Content -LiteralPath (Join-Path $source $fixture) -Encoding ASCII
 }
 $archive = Join-Path $root 'source.zip'
-Compress-Archive -LiteralPath $source -DestinationPath $archive
+# Use standard ZIP member separators. Windows PowerShell Compress-Archive
+# can emit backslash directory entries, which source intake rejects.
+$zipSource = @'
+from pathlib import Path
+import sys, zipfile
+source = Path(sys.argv[1])
+with zipfile.ZipFile(sys.argv[2], "w") as archive:
+    for path in source.rglob("*"):
+        if path.is_file():
+            archive.write(path, path.relative_to(source.parent).as_posix())
+'@
+$fixtureZipScript = Join-Path $root 'write-source-zip.py'
+$zipSource | Set-Content -LiteralPath $fixtureZipScript -Encoding ASCII
+& $BootstrapPython -I -B $fixtureZipScript $source $archive
+if ($LASTEXITCODE -ne 0) { throw 'Fixture source ZIP creation failed.' }
 $expected = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
 
 $releases = Join-Path $root 'public'
@@ -119,11 +133,17 @@ foreach ($mode in @('complete', 'write-blocked', 'zip-modified')) {
         Add-Content -LiteralPath $zip -Value 'unexpected bytes'
     }
     $evidenceOutput = Join-Path $workspace "$mode-evidence.log"
-    & $shell -NoProfile -NonInteractive -File $capture -SourcePath $sourceRecord.sourcePath `
-        -ReleaseRoot $releases -ReleaseDir $stage -ReleaseZip $zip -PublishedReleaseDir $published `
-        -BootstrapPython $BootstrapPython -SourceVerificationPath $sourceVerification `
-        -ArtifactValidationPath $checkPath *> $evidenceOutput
-    $evidenceExit = $LASTEXITCODE
+    try {
+        # Windows PowerShell 5.1 wraps the expected native stderr in an error record.
+        $ErrorActionPreference = 'Continue'
+        & $shell -NoProfile -NonInteractive -File $capture -SourcePath $sourceRecord.sourcePath `
+            -ReleaseRoot $releases -ReleaseDir $stage -ReleaseZip $zip -PublishedReleaseDir $published `
+            -BootstrapPython $BootstrapPython -SourceVerificationPath $sourceVerification `
+            -ArtifactValidationPath $checkPath *> $evidenceOutput
+        $evidenceExit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = 'Stop'
+    }
     if ($mode -eq 'complete') {
         if ($evidenceExit -ne 0) { throw "Evidence fixture failed. See $evidenceOutput." }
         $metadata = Get-Content -LiteralPath (Join-Path $stage '_evidence/build-metadata.json') -Raw | ConvertFrom-Json

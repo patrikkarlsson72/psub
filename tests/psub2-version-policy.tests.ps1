@@ -42,6 +42,7 @@ foreach ($case in @(
     @{ Bootstrap = $reference; Target = '3.12.16'; Archive = $false; Allowed = $true }
     @{ Bootstrap = $reference; Target = '3.11.18'; Archive = $false; Allowed = $true }
     @{ Bootstrap = $reference; Target = '3.11.18'; Archive = $true; Allowed = $false }
+    @{ Bootstrap = $reference; Target = '3.11.99'; Archive = $false; Allowed = $false }
     @{ Bootstrap = $reference; Target = '3.12.15'; Archive = $false; Allowed = $false }
     @{ Bootstrap = $bootstrap312; Target = '3.11.18'; Archive = $false; Allowed = $true }
     @{ Bootstrap = $bootstrap312; Target = '3.12.17'; Archive = $true; Allowed = $true }
