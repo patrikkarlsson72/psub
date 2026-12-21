@@ -2,6 +2,14 @@
 
 The [PSUB3 plan](PSUB3-IMPLEMENTATION-PLAN.md) is the approval baseline. This change adds a manual workflow to the public PSUB repository and local synthetic tests. Repository settings, GitHub-hosted dispatches, runner measurements, and installer qualification are pending authorization. The workflow never invokes the CPython build engine. The Windows profile calls the existing provisioning script, including its small ARM64EC toolchain probe. [Provisioning instructions](../provisioning/README.md)
 
+## Local implementation approval
+
+Themis independently reviewed `75bb391`. The review accepted the explicit solo operator check, the independent reviewer path, and the binding of each review comment to the immutable request ID and digest. The review also accepted the synthetic encryption test and the Windows path that uploads only encrypted evidence.
+
+Themis identified one issue before Windows verification. The Linux preparation job and the Windows approval check both hash the manifest's checked-out bytes, so converting LF to CRLF could invalidate a legitimate approval. Commit `8bac93b` pins LF for the manifest without changing its contents. The regression test checks out the manifest with `core.autocrlf=true`, verifies that the approved digest still matches, and confirms that a subsequent byte change fails verification. All 10 local PSUB3-B tests passed after the fix. [Line-ending rule](../.gitattributes) · [Regression test](../tests/test_psub3_preflight.py)
+
+The local implementation is approved. Hosted verification remains pending, including native GitHub environment reviews, Windows runner capacity and provisioning, and encrypted evidence retrieval from a hosted run. The approval covers local workflow foundations. The pilot and any CPython compilation require separate authorization.
+
 ## Review the repository settings
 
 Before any separately authorized pilot, put the reviewed workflow on protected `main` through the usual review process. Protect workflow and provisioning changes with review and restrict environment deployment branches to `main`. Use required reviewers and disable administrator bypass for each configured environment.
