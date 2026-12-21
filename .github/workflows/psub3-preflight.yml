@@ -87,6 +87,7 @@ jobs:
         with:
           artifact-ids: ${{ needs.prepare-build.outputs.id }}
           path: .psub3
+          merge-multiple: true
       - name: Verify build review and exact inputs
         id: approval
         env:
@@ -184,6 +185,7 @@ jobs:
         with:
           artifact-ids: ${{ needs.prepare-release.outputs.id }}
           path: .psub3
+          merge-multiple: true
       - name: Verify release review and exact inputs
         env:
           GH_TOKEN: ${{ github.token }}
@@ -194,6 +196,7 @@ jobs:
         with:
           artifact-ids: ${{ needs.build-preflight.outputs.artifact-id }}
           path: .psub3/candidate
+          merge-multiple: true
       - name: Validate receipt, ciphertext and ZIP before promotion
         run: python3 .github/psub/payload.py promote .psub3/release.json .psub3
       - name: Store approved synthetic promotion
