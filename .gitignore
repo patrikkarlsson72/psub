@@ -57,3 +57,5 @@ Python-*.zip
 
 
 
+# GitHub Actions qualification workspace
+/.psub3/

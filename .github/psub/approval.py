@@ -1,4 +1,4 @@
-"""Issue and verify PSUB3-B requests at the GitHub environment boundaries."""
+"""Issue and verify PSUB3 requests at the GitHub environment boundaries."""
 
 import hashlib
 import json
@@ -35,13 +35,16 @@ def request_record(env, gate):
     require(env["GITHUB_ACTOR"] == env["GITHUB_TRIGGERING_ACTOR"], "Unexpected dispatcher.")
     mode, profile, run = env["PSUB_MODE"], env["PSUB_PROFILE"], env["GITHUB_RUN_ID"]
     require(mode in ("independent", "solo"), "Unknown approval mode.")
-    require(profile in ("synthetic", "windows-preflight"), "Unknown profile.")
+    require(profile in ("synthetic", "windows-preflight", "windows-sentinel"), "Unknown profile.")
     if mode == "solo":
         require(env.get("PSUB_SOLO_OPERATOR", "").casefold() == env["GITHUB_ACTOR"].casefold(),
                 "Solo pilot is not authorized.")
     if profile == "windows-preflight":
         require(gate == "build" and env.get("PSUB_WINDOWS_ENABLED") == "true",
                 "Windows preflight is disabled, or promotion was requested for real evidence.")
+    if profile == "windows-sentinel":
+        require(gate == "build" and env.get("PSUB_SENTINEL_ENABLED") == "true",
+                "Windows sentinel is disabled, or promotion was requested for real evidence.")
     record = {
         "id": f"{run}-1-{gate}", "gate": gate, "run": run, "attempt": 1,
         "ref": env["GITHUB_REF"], "commit": env["GITHUB_SHA"], "operator": env["GITHUB_ACTOR"],
@@ -57,7 +60,7 @@ def request_record(env, gate):
                       cipherSha256=env["PSUB_CIPHER_SHA"],
                       buildId=f"{run}-1-build", buildRun=run, buildAttempt=1,
                       buildReviewer=env["PSUB_BUILD_REVIEWER"], destination=f"psub3-promoted-{run}-1")
-    elif profile == "windows-preflight":
+    elif profile != "synthetic":
         manifest_path = Path("provisioning/windows-build-tools.json")
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         source = next(item for item in manifest["compatibility"] if item["version"] == "3.13.18")
@@ -69,6 +72,12 @@ def request_record(env, gate):
                       bootstrap=manifest["python"]["version"], runner="windows-2022",
                       manifestSha256=digest(manifest_path), recipientFingerprint=fingerprint,
                       recipientKeySha256=hashlib.sha256(env["PSUB_RECIPIENT_KEY"].encode()).hexdigest())
+        if profile == "windows-sentinel":
+            require(record["bootstrap"] == "3.14.10", "The sentinel requires the approved bootstrap.")
+            record["sentinel"] = json.loads(Path(".github/psub/sentinel.json").read_text(encoding="utf-8"))
+            record["sentinel"].update(sourceSignatureUrl=source["uri"] + ".asc",
+                                      sourceKeyUrl="https://keys.openpgp.org/vks/v1/by-fingerprint/"
+                                      + record["sentinel"]["sourceSigner"])
     else:
         record.update(target="synthetic fixture", runner="ubuntu-latest")
     return record

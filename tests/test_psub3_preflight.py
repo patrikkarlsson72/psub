@@ -358,12 +358,16 @@ $null = New-Item -Path $receipt -ItemType Directory -Force
                 report = {"passes": []}
                 public = StringIO()
                 private_error = OSError("private diagnostic marker")
+                sealed_report = {}
 
-                def encrypt(_home, _fingerprint, _source, target):
+                def encrypt(_home, _fingerprint, source, target):
                     if (failure == "encrypt" and target == destination) or (
                         failure == "probe" and target != destination
                     ):
                         raise private_error
+                    if target == destination:
+                        with ZipFile(source) as bundle:
+                            sealed_report.update(json.loads(bundle.read("disk-and-image.json")))
                     target.write_bytes(b"synthetic ciphertext")
 
                 with patch.dict(os.environ, {"PSUB_RECIPIENT_KEY": "private fixture marker",
@@ -390,10 +394,8 @@ $null = New-Item -Path $receipt -ItemType Directory -Force
                 if available:
                     self.assertEqual(outputs.read_text().strip(), "encrypted_evidence=true")
                 if failure == "provision":
-                    with ZipFile(root / "preflight.zip") as bundle:
-                        evidence = json.loads(bundle.read("disk-and-image.json"))
-                    self.assertEqual(evidence["error"], "private diagnostic marker")
-                    self.assertEqual(evidence["baseline"], {"D:": 100})
+                    self.assertEqual(sealed_report["error"], "private diagnostic marker")
+                    self.assertEqual(sealed_report["baseline"], {"D:": 100})
 
     def test_sampling_and_existing_provisioner_on_success_and_restart(self):
         for exit_code in (0, 3010):

@@ -9,6 +9,7 @@ on:
         options:
           - synthetic
           - windows-preflight
+          - windows-sentinel
         default: synthetic
       approval:
         description: Reviewer policy
@@ -30,6 +31,8 @@ env:
   PSUB_MODE: ${{ inputs.approval }}
   PSUB_SOLO_OPERATOR: ${{ vars.PSUB3_SOLO_OPERATOR }}
   PSUB_WINDOWS_ENABLED: ${{ vars.PSUB3_ENABLE_WINDOWS_PREFLIGHT }}
+  PSUB_SENTINEL_ENABLED: ${{ vars.PSUB3_ENABLE_WINDOWS_SENTINEL }}
+  PYTHONDONTWRITEBYTECODE: '1'
   PSUB_RECIPIENT_FINGERPRINT: ${{ vars.PSUB3_RECIPIENT_FINGERPRINT }}
 
 jobs:
@@ -65,7 +68,7 @@ jobs:
   build-preflight:
     needs: prepare-build
     if: github.run_attempt == '1'
-    runs-on: ${{ inputs.profile == 'windows-preflight' && 'windows-2022' || 'ubuntu-latest' }}
+    runs-on: ${{ inputs.profile == 'synthetic' && 'ubuntu-latest' || 'windows-2022' }}
     timeout-minutes: 120
     environment:
       name: ${{ needs.prepare-build.outputs.environment }}
@@ -113,30 +116,47 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 30
-      - name: Measure and provision Windows
-        if: inputs.profile == 'windows-preflight'
+      - name: Run the approved Windows profile
+        if: inputs.profile != 'synthetic'
         id: preflight
         env:
           PSUB_RECIPIENT_KEY: ${{ secrets.PSUB3_RECIPIENT_PUBLIC_KEY }}
-        run: python .github/psub/preflight.py .psub3/build.json .psub3/windows-preflight.zip.gpg
+        run: |
+          $scriptPath = if ($env:PSUB_PROFILE -eq 'windows-sentinel') { '.github/psub/sentinel.py' } else { '.github/psub/preflight.py' }
+          python $scriptPath .psub3/build.json ".psub3/$env:PSUB_PROFILE.zip.gpg"
+          exit $LASTEXITCODE
       - name: Store encrypted Windows evidence if available
-        if: ${{ !cancelled() && inputs.profile == 'windows-preflight' && steps.preflight.outputs.encrypted_evidence == 'true' }}
+        if: ${{ !cancelled() && inputs.profile != 'synthetic' && steps.preflight.outputs.encrypted_evidence == 'true' }}
         id: windows-evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: psub3-windows-preflight-${{ github.run_id }}-${{ github.run_attempt }}
-          path: .psub3/windows-preflight.zip.gpg
+          name: psub3-${{ inputs.profile }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .psub3/${{ inputs.profile }}.zip.gpg
           include-hidden-files: true
           if-no-files-found: error
+          compression-level: 0
           retention-days: ${{ steps.preflight.outcome == 'success' && '30' || '14' }}
       - name: Verify Windows evidence was uploaded
-        if: ${{ !cancelled() && inputs.profile == 'windows-preflight' && steps.approval.outcome == 'success' && steps.windows-evidence.outputs.artifact-id == '' }}
+        if: ${{ !cancelled() && inputs.profile != 'synthetic' && steps.approval.outcome == 'success' && steps.windows-evidence.outputs.artifact-id == '' }}
         shell: pwsh
         run: |
-          $message = 'No encrypted Windows preflight evidence was uploaded. Provisioning and disk headroom cannot be verified.'
+          $message = 'No encrypted Windows preflight evidence was uploaded. The Windows profile result and disk headroom cannot be verified.'
           Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $message
           Write-Host "::error::$message"
           exit 1
+      - name: Measure free space after sentinel evidence upload
+        if: inputs.profile == 'windows-sentinel' && steps.windows-evidence.outcome == 'success'
+        run: |
+          $reserve = (Get-Content -LiteralPath .psub3/build.json -Raw | ConvertFrom-Json).sentinel.diskGiB.reserve
+          $volumes = @{ os = $env:SystemDrive; work = [IO.Path]::GetPathRoot($env:RUNNER_TEMP).TrimEnd('\', ':') }
+          $failed = $false
+          foreach ($role in @('os', 'work')) {
+            $drive = Get-PSDrive -Name $volumes[$role].TrimEnd(':')
+            $free = [math]::Round($drive.Free / 1GB, 2)
+            Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "$role volume after upload had $free GiB free."
+            if ($drive.Free -lt ($reserve.$role * 1GB)) { $failed = $true }
+          }
+          if ($failed) { throw 'Post-upload disk reserve was breached.' }
 
   prepare-release:
     needs: build-preflight
