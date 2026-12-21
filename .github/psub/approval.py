@@ -104,7 +104,9 @@ def reviewer_for(history, record, checksum):
     require(len(decisions) == 1, "Ambiguous approval history.")
     decision = decisions[0]
     require(decision["state"] == "approved", "Request was not approved.")
-    require(decision["comment"] == approval_comment(record, checksum), "Approval did not bind this request.")
+    comment = decision.get("comment")
+    require(isinstance(comment, str) and comment.strip(" \t\r\n") == approval_comment(record, checksum),
+            "Approval did not bind this request.")
     reviewer = decision["user"]["login"].casefold()
     require(re.fullmatch(r"[a-zA-Z0-9-]+", reviewer), "Invalid reviewer login.")
     if record["mode"] == "solo":
