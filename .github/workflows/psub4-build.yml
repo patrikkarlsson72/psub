@@ -7,6 +7,13 @@ on:
         description: Exact final CPython version (for example 3.13.18)
         type: string
         required: true
+      approval:
+        description: Reviewer policy (Solo requires individual authorization)
+        type: choice
+        options:
+          - independent
+          - solo
+        default: independent
 
 permissions:
   contents: read
@@ -17,7 +24,8 @@ concurrency:
 
 env:
   PSUB_PROFILE: windows-sentinel
-  PSUB_MODE: independent
+  PSUB_MODE: ${{ inputs.approval }}
+  PSUB_SOLO_OPERATOR: ${{ vars.PSUB3_SOLO_OPERATOR }}
   PSUB_TARGET_VERSION: ${{ inputs.version }}
   PSUB_SENTINEL_ENABLED: ${{ vars.PSUB3_ENABLE_WINDOWS_SENTINEL }}
   PSUB_RECIPIENT_FINGERPRINT: ${{ vars.PSUB3_RECIPIENT_FINGERPRINT }}

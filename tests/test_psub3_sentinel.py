@@ -50,6 +50,27 @@ class SentinelTests(unittest.TestCase):
         self.assertEqual(record["qualification"]["run"], "50810109686")
         self.assertEqual(record["catalogSha256"], digest(TARGET_CATALOG))
 
+    def test_operator_build_uses_the_selected_approval_policy(self):
+        independent = self.request()
+        self.assertEqual(independent["environment"], "psub3-build")
+        with self.assertRaisesRegex(ValueError, "Independent reviewer"):
+            reviewer_for([decision(independent, "abc", "operator")], independent, "abc")
+
+        for configured_operator in ("", "someone-else"):
+            with self.subTest(configured_operator=configured_operator), self.assertRaisesRegex(
+                ValueError, "Solo pilot is not authorized",
+            ):
+                request_record(self.build_context(PSUB_MODE="solo", PSUB_SOLO_OPERATOR=configured_operator), "build")
+
+        solo = request_record(self.build_context(PSUB_MODE="solo", PSUB_SOLO_OPERATOR="operator"), "build")
+        self.assertEqual(solo["environment"], "psub3-build-solo")
+        self.assertIsNone(reviewer_for([decision(independent, "abc")], solo, "abc"))
+        with self.assertRaisesRegex(ValueError, "Unexpected solo reviewer"):
+            reviewer_for([decision(solo, "abc")], solo, "abc")
+        with self.assertRaisesRegex(ValueError, "did not bind"):
+            reviewer_for([decision(solo, "abc", "operator")], solo, "def")
+        self.assertEqual(reviewer_for([decision(solo, "abc", "operator")], solo, "abc"), "operator")
+
     def test_rejects_nonfinal_unknown_disabled_and_unqualified_targets(self):
         for version in ("", "v3.13.18", "3.13.18rc1", "3.13.18\n", "3.13.018"):
             with self.subTest(version=version), self.assertRaisesRegex(ValueError, "exact final"):
