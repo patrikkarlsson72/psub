@@ -24,4 +24,4 @@ Both Sphinx dummy runs completed with zero warnings. Rediraffe skipped redirect 
 
 The private evidence ZIP records all four receipts, per-probe logs and installer logs. Its SHA-256 matched on guest and host and the ZIP integrity check passed. SHA-256 is `f42581d1591fb26e9e95826ff266e9878564263aa6aaf4ff72d2c2e94831e831`. The reference guest stayed off, and its persistent definition and backing disk size and modification time matched the preflight records.
 
-The [hosted qualification plan](PSUB4-B-HOSTED-QUALIFICATION.md) scopes the remaining work to the pinned NuGet pair, full HTML and build evidence, and focused installer upgrade checks. The qualified 3.14.10 pair remains active. These checks involved no target compilation, hosted dispatch or target activation.
+The subsequent [approved hosted result](PSUB4-B-HOSTED-QUALIFICATION.md#approved-hosted-result) covers the pinned NuGet pair, full HTML and build evidence, and focused installer upgrade checks. These checks involved no target compilation, hosted dispatch or target activation.

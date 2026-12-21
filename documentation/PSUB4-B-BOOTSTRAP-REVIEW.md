@@ -1,6 +1,6 @@
 # PSUB4-B bootstrap security and qualification review
 
-Local provenance verification and native Windows compatibility probes passed for both official 3.14.11 x64 distributions with standard CPython 3.13.18 x64 source. The approved 3.14.10 x64 pair and its PSUB2 and PSUB3-C evidence remain in force. Hosted build qualification is pending. [Windows results](PSUB4-B-WINDOWS-RESULTS.md) · [Hosted qualification plan](PSUB4-B-HOSTED-QUALIFICATION.md)
+Local provenance verification and native Windows compatibility probes passed for both official 3.14.11 x64 distributions with standard CPython 3.13.18 x64 source. Hosted build and focused upgrade qualification passed for the NuGet route in run 50896971070. The installer route remains covered by the native compatibility probes. The retained PSUB2 and PSUB3-C records continue to document the approved 3.14.10 scope. [Windows results](PSUB4-B-WINDOWS-RESULTS.md) · [Approved hosted result](PSUB4-B-HOSTED-QUALIFICATION.md#approved-hosted-result)
 
 ## Security impact on the build
 

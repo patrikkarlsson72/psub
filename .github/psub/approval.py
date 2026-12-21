@@ -18,6 +18,7 @@ WINDOWS_BUILD_PROFILES = ("windows-sentinel", BOOTSTRAP_QUALIFICATION)
 QUALIFICATION_WORKFLOW = (
     "patrikkarlsson72/psub/.github/workflows/psub4-bootstrap-qualification.yml@refs/heads/main"
 )
+OPERATOR_WORKFLOW = "patrikkarlsson72/psub/.github/workflows/psub4-build.yml@refs/heads/main"
 
 
 def require(condition, message):
@@ -57,33 +58,40 @@ def build_target(version):
     source = next((item for item in manifest["compatibility"] if item["version"] == version), None)
     require(source is not None and (source["uri"], source["sha256"]) ==
             (target["sourceUrl"], target["sourceSha256"]), "Target source differs from the provisioning manifest.")
-    require((manifest["python"]["version"], manifest["python"]["architecture"]) ==
-            (target["bootstrap"], target["bootstrapArchitecture"]),
-            "Bootstrap differs from the provisioning manifest.")
     require(manifest["visualStudio"]["sdkVersion"] == target["sentinel"]["sdk"],
             "Windows SDK differs from the provisioning manifest.")
     fields = ("architecture", "buildMode", "runner", "sourceUrl", "sourceSha256",
               "bootstrap", "bootstrapArchitecture", "manifestSha256", "qualification", "sentinel")
-    return {
+    resolved = {
         **{key: target[key] for key in fields},
         "target": f'{version} {target["architecture"]}',
         "targetVersion": version,
         "catalogSha256": hashlib.sha256(catalog).hexdigest(),
     }
+    if "bootstrapManifestSha256" in qualification:
+        pins = bootstrap_pins(resolved)
+        require(qualification["run"] == "50896971070", "Unexpected NuGet qualification record.")
+        require(pins["candidateSha256"] == qualification["bootstrapManifestSha256"],
+                "Bootstrap manifest differs from the qualified input.")
+        resolved["bootstrapQualification"] = pins
+        resolved["baselineQualification"] = target["baselineQualification"]
+    else:
+        require((manifest["python"]["version"], manifest["python"]["architecture"]) ==
+                (target["bootstrap"], target["bootstrapArchitecture"]),
+                "Bootstrap differs from the provisioning manifest.")
+    return resolved
 
 
-def bootstrap_qualification_target():
-    target = build_target("3.13.18")
+def bootstrap_pins(target):
     candidate_bytes = BOOTSTRAP_CANDIDATE.read_bytes()
     candidate = json.loads(candidate_bytes)
     require((candidate["status"], candidate["probeTarget"], candidate["version"],
              candidate["architecture"], candidate["buildMode"]) ==
-            ("candidate", target["targetVersion"], "3.14.11", "x64", "standard"),
+            ("candidate", "3.13.18", "3.14.11", "x64", "standard")
+            and (target["targetVersion"], target["bootstrap"], target["bootstrapArchitecture"]) ==
+            ("3.13.18", "3.14.11", "x64"),
             "Unexpected bootstrap qualification pair.")
-    require(target["bootstrap"] == "3.14.10", "Unexpected qualification baseline bootstrap.")
-    target["baselineQualification"] = target.pop("qualification")
-    target["bootstrap"] = candidate["version"]
-    target["bootstrapQualification"] = {
+    return {
         "candidateSha256": hashlib.sha256(candidate_bytes).hexdigest(),
         "source": "nuget",
         "package": candidate["hostedPackage"],
@@ -91,6 +99,16 @@ def bootstrap_qualification_target():
         "pythonExeSha256": candidate["pythonExeSha256"],
         "pythonDllSha256": candidate["pythonDllSha256"],
     }
+
+
+def bootstrap_qualification_target():
+    target = build_target("3.13.18")
+    qualification = target.pop("qualification")
+    if "bootstrapQualification" not in target:
+        require(target["bootstrap"] == "3.14.10", "Unexpected qualification baseline bootstrap.")
+        target["baselineQualification"] = qualification
+        target["bootstrap"] = "3.14.11"
+        target["bootstrapQualification"] = bootstrap_pins(target)
     return target
 
 
@@ -139,6 +157,9 @@ def request_record(env, gate):
             record.update(bootstrap_qualification_target())
         elif profile == "windows-sentinel":
             record.update(build_target(env["PSUB_TARGET_VERSION"]))
+            if "bootstrapQualification" in record:
+                require(env.get("GITHUB_WORKFLOW_REF") == OPERATOR_WORKFLOW,
+                        "The qualified NuGet bootstrap requires the operator workflow.")
         else:
             manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
             source = next(item for item in manifest["compatibility"] if item["version"] == "3.13.18")

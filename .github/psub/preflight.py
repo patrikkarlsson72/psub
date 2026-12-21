@@ -10,7 +10,7 @@ import sys
 import tempfile
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from approval import BOOTSTRAP_QUALIFICATION, WINDOWS_BUILD_PROFILES, output, request_bytes
+from approval import WINDOWS_BUILD_PROFILES, output, request_bytes
 from payload import GpgError, import_recipient, seal
 
 
@@ -80,7 +80,7 @@ def provision(work, logs, volumes, report, pass_number):
     command = windows_command(Path("provisioning/Provision-WindowsBuildEnvironment.ps1"))
     command += ["-Stage", "All", "-WorkRoot", str(work), "-HostedBootstrap"]
     request = report.get("request", {})
-    if request.get("profile") == BOOTSTRAP_QUALIFICATION:
+    if "bootstrapQualification" in request:
         bound_request = logs / "bootstrap-qualification.json"
         with bound_request.open("xb") as stream:
             stream.write(request_bytes(request))

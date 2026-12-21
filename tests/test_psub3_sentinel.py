@@ -9,7 +9,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 from test_psub3_preflight import context, decision
-from approval import TARGET_CATALOG, digest, request_record, reviewer_for, verified_record
+from approval import OPERATOR_WORKFLOW, TARGET_CATALOG, digest, request_record, reviewer_for, verified_record
 from payload import gpg, primary_fingerprints
 from preflight import PreflightError, check_disk, gather, run_workspace
 from sentinel import extract_crt, validate_candidate
@@ -19,6 +19,7 @@ class SentinelTests(unittest.TestCase):
     def build_context(self, **changes):
         return {**context(
             PSUB_PROFILE="windows-sentinel", PSUB_SENTINEL_ENABLED="true",
+            GITHUB_WORKFLOW_REF=OPERATOR_WORKFLOW,
             PSUB_TARGET_VERSION="3.13.18",
             PSUB_RECIPIENT_FINGERPRINT="A" * 40,
             PSUB_RECIPIENT_KEY="-----BEGIN PGP PUBLIC KEY BLOCK-----\nfixture",
@@ -34,7 +35,7 @@ class SentinelTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "promotion"):
             request_record({**env, "PSUB_SENTINEL_ENABLED": "true"}, "release")
         record = self.request()
-        self.assertEqual((record["target"], record["bootstrap"]), ("3.13.18 x64", "3.14.10"))
+        self.assertEqual((record["target"], record["bootstrap"]), ("3.13.18 x64", "3.14.11"))
         self.assertEqual(record["sentinel"]["crt"]["version"], "14.52.37029.0")
         self.assertEqual(record["sentinel"]["diskGiB"]["reserve"], {"os": 2, "work": 4})
 
@@ -47,7 +48,7 @@ class SentinelTests(unittest.TestCase):
         self.assertEqual(record["manifestSha256"], "299ca415e3b6e50af36ccfa8222078fd45d66a8a3910001b463b0294b1b94326")
         self.assertEqual(record["sentinel"]["sourceSigner"], "7169605F62C751356D054A26A821E680E5FA6305")
         self.assertEqual(record["sentinel"]["sdk"], "10.0.26100.0")
-        self.assertEqual(record["qualification"]["run"], "50810109686")
+        self.assertEqual(record["qualification"]["run"], "50896971070")
         self.assertEqual(record["catalogSha256"], digest(TARGET_CATALOG))
 
     def test_operator_build_uses_the_selected_approval_policy(self):
@@ -204,7 +205,7 @@ class SentinelTests(unittest.TestCase):
             with ZipFile(candidate, "w") as archive:
                 archive.writestr("fixture.txt", b"fixture")
             receipt = root / "receipt.json"
-            record = {"buildId": request["id"], "targetVersion": "3.13.18", "bootstrapVersion": "Python 3.14.10",
+            record = {"buildId": request["id"], "targetVersion": "3.13.18", "bootstrapVersion": "Python 3.14.11",
                       "result": "success", "stage": "complete", "exitCode": 0,
                       "releaseDirectory": str(release), "releaseZip": str(candidate)}
             receipt.write_text(json.dumps({**record, "result": "failed"}), encoding="utf-8")

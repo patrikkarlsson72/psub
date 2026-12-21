@@ -7,8 +7,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from test_psub3_preflight import context, decision
-from approval import (BOOTSTRAP_CANDIDATE, BOOTSTRAP_QUALIFICATION, QUALIFICATION_WORKFLOW,
-                      digest, request_bytes, request_record, reviewer_for, verified_record)
+from approval import (BOOTSTRAP_CANDIDATE, BOOTSTRAP_QUALIFICATION, OPERATOR_WORKFLOW, QUALIFICATION_WORKFLOW,
+                      digest, request_bytes, request_record, reviewer_for)
 from preflight import provision
 
 
@@ -20,6 +20,14 @@ def qualification_context(**changes):
                   PSUB_RECIPIENT_KEY="-----BEGIN PGP PUBLIC KEY BLOCK-----\nfixture"),
         **changes,
     }
+
+
+def operator_context(**changes):
+    return qualification_context(**{
+        "PSUB_PROFILE": "windows-sentinel", "GITHUB_WORKFLOW_REF": OPERATOR_WORKFLOW,
+        "PSUB_SENTINEL_ENABLED": "true", "PSUB_BOOTSTRAP_QUALIFICATION_ENABLED": "false",
+        "PSUB_TARGET_VERSION": "3.13.18", **changes,
+    })
 
 
 class BootstrapQualificationTests(unittest.TestCase):
@@ -35,12 +43,13 @@ class BootstrapQualificationTests(unittest.TestCase):
         self.assertEqual(pins["package"], candidate["hostedPackage"])
         self.assertEqual(pins["pythonExeSha256"], candidate["pythonExeSha256"])
         self.assertEqual(pins["pythonDllSha256"], candidate["pythonDllSha256"])
-        normal = request_record(qualification_context(PSUB_PROFILE="windows-sentinel",
-                                                      PSUB_SENTINEL_ENABLED="true",
-                                                      PSUB_TARGET_VERSION="3.13.18"), "build")
-        self.assertEqual(normal["bootstrap"], "3.14.10")
-        self.assertEqual(normal["qualification"], record["baselineQualification"])
-        self.assertNotIn("bootstrapQualification", normal)
+        normal = request_record(operator_context(), "build")
+        self.assertEqual(normal["bootstrap"], "3.14.11")
+        self.assertEqual(normal["qualification"]["run"], "50896971070")
+        self.assertEqual(normal["baselineQualification"]["run"], "50810109686")
+        self.assertEqual(normal["bootstrapQualification"], pins)
+        with self.assertRaisesRegex(ValueError, "operator workflow"):
+            request_record(operator_context(GITHUB_WORKFLOW_REF=QUALIFICATION_WORKFLOW), "build")
 
     def test_requires_dedicated_enabled_first_dispatch_and_build_gate(self):
         for change in (
@@ -54,7 +63,7 @@ class BootstrapQualificationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "promotion"):
             request_record(qualification_context(), "release")
 
-    def test_candidate_pin_change_invalidates_request_and_review(self):
+    def test_candidate_pin_change_blocks_new_requests(self):
         approved = request_record(qualification_context(), "build")
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / "build.json"
@@ -67,15 +76,12 @@ class BootstrapQualificationTests(unittest.TestCase):
             candidate["pythonExeSha256"] = "0" * 64
             candidate_path.write_text(json.dumps(candidate), encoding="utf-8")
             with patch("approval.BOOTSTRAP_CANDIDATE", candidate_path):
-                changed = request_record(qualification_context(), "build")
-            with self.assertRaisesRegex(ValueError, "immutable inputs"):
-                verified_record(path, sha, changed)
-            path.write_bytes(request_bytes(changed))
-            with self.assertRaisesRegex(ValueError, "did not bind"):
-                reviewer_for(history, changed, digest(path))
+                for env in (qualification_context(), operator_context()):
+                    with self.assertRaisesRegex(ValueError, "differs from the qualified input"):
+                        request_record(env, "build")
 
-    def test_provisioning_receives_the_exact_approved_request_bytes(self):
-        record = request_record(qualification_context(), "build")
+    def test_provisioning_receives_the_exact_approved_operator_request_bytes(self):
+        record = request_record(operator_context(), "build")
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
             logs = root / "logs"
