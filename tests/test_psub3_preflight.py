@@ -405,6 +405,7 @@ $null = New-Item -Path $receipt -ItemType Directory -Force
                 def spawn(command, **kwargs):
                     self.assertTrue(command[command.index("-File") + 1].endswith("Provision-WindowsBuildEnvironment.ps1"))
                     self.assertEqual(command[command.index("-Stage") + 1], "All")
+                    self.assertIn("-HostedBootstrap", command)
                     self.assertNotIn("-TestCompatibility", command)
                     evidence.parent.mkdir(parents=True)
                     evidence.write_text('{"status":"passed","exitCode":0}', encoding="utf-8-sig")

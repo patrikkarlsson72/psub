@@ -28,6 +28,8 @@ The module-path fix cleared the hash failure. All seven recorded artifact digest
 
 The next retry verified seven pinned artifact digests and produced encrypted evidence that decrypted locally. Provisioning failed before CLI discovery because assigning `provisioning-discovery` to `$script:Stage` violated the provisioner's validated `Stage` parameter. Discovery now retains the selected `Toolchain` or `All` mode and uses `psub-discovery.log` to identify its output. The regression fixtures exercise both modes with the production discovery initialization and parameter block. The hosted retry is still pending. [Stage validation failure](https://github.com/patrikkarlsson72/psub/actions/runs/50776816551)
 
+The Stage fix cleared discovery, including the ARM64EC smoke probe. The next failure was the machine-wide Python 3.14.10 installer. The decrypted `core_AllUsers` MSI log shows that launch conditions rejected a downgrade from the image's machine-wide Python 3.14.11. Hosted preflight now selects a signed, exact-version interpreter when available and otherwise uses CPython's SHA-256-pinned 3.14.10 x64 NuGet package in the job workspace. It keeps the existing bootstrap probes and records which source was used. Hosted confirmation remains pending. [Installer failure run](https://github.com/patrikkarlsson72/psub/actions/runs/50787266994)
+
 ## Review the repository settings
 
 Before any separately authorized pilot, put the reviewed workflow on protected `main` through the usual review process. Protect workflow and provisioning changes with review and restrict environment deployment branches to `main`. Use required reviewers and disable administrator bypass for each configured environment.

@@ -15,7 +15,9 @@ Run the full script twice with the same work root to provision and then verify t
 .\provisioning\Provision-WindowsBuildEnvironment.ps1 -WorkRoot C:\PSUB-Provisioning -TestCompatibility
 ```
 
-The full stage installs the pinned Python.org x64 binary machine-wide in `%ProgramFiles%\Python314` and exposes the explicit interpreter path in `evidence.json` for later use as PSUB's `-BootstrapPython`. It verifies the version, x64 runtime, venv creation, pip in the venv, and certificate- and hostname-verified HTTPS to python.org. Use the same command after a requested restart. Exit code `3010` means restart and rerun. Exit `0` requires all selected stage probes to pass. Each run writes evidence and setup logs under `runs/`. A repeat run should show existing tools as already compliant and verify cached artifacts again.
+The full stage installs the pinned Python.org x64 binary machine-wide in `%ProgramFiles%\Python314` and exposes the explicit interpreter path in `evidence.json` for later use as PSUB's `-BootstrapPython`. GitHub-hosted preflight supplies `-HostedBootstrap` to reuse a signed interpreter with the pinned identity from the installation path or the runner tool cache. If neither candidate qualifies, this mode verifies the SHA-256 of CPython's official NuGet package, extracts it into the job work root, and verifies the executable's publisher signature and identity before use. The hosted mode leaves the runner's machine-wide Python installation alone. [CPython NuGet package](https://www.nuget.org/packages/python/3.14.10)
+
+Both paths verify the version, x64 runtime, venv creation, pip in the venv, and certificate- and hostname-verified HTTPS to python.org. Use the same command after a requested restart. Exit code `3010` means restart and rerun. Exit `0` requires all selected stage probes to pass. Each run writes evidence and setup logs under `runs/`. A repeat run should show existing tools as already compliant and verify cached artifacts again.
 
 ## Dependency manifest
 

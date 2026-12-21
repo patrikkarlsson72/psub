@@ -6,7 +6,8 @@ param(
     [string]$WorkRoot,
     [ValidateSet('Toolchain', 'All')]
     [string]$Stage = 'All',
-    [switch]$TestCompatibility
+    [switch]$TestCompatibility,
+    [switch]$HostedBootstrap
 )
 
 $ErrorActionPreference = 'Stop'
@@ -14,6 +15,7 @@ $ProgressPreference = 'SilentlyContinue'
 $scriptDirectory = Join-Path (Split-Path -Parent $PSScriptRoot) 'Script'
 . (Join-Path $scriptDirectory 'PythonVersionPolicy.ps1')
 . (Join-Path $PSScriptRoot 'PsubProvisioningDiscovery.ps1')
+. (Join-Path $PSScriptRoot 'PsubHostedBootstrap.ps1')
 $manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'windows-build-tools.json') -Raw | ConvertFrom-Json
 if ($TestCompatibility -and $Stage -ne 'All') {
     throw '-TestCompatibility requires the All stage.'
@@ -256,18 +258,24 @@ try {
     $evidence.psubDiscovery = 'Visual Studio, vcvars64, and requested SDK verified'
 
     if ($Stage -eq 'All') {
-        $package = Get-VerifiedArtifact $manifest.python.installer
         $pythonRoot = Join-Path $env:ProgramFiles $manifest.python.directory
         $python = Join-Path $pythonRoot 'python.exe'
-        if (Test-Path -LiteralPath $python) {
-            Test-PsubProvisioningBootstrap -Path $python -ExpectedVersion $manifest.python.version
-            $actions.Add(@{ name = 'Python'; action = 'already-compliant' })
+        if ($HostedBootstrap) {
+            $bootstrap = Get-PsubHostedBootstrap -InstalledPath $python -Python $manifest.python -WorkRoot $root -TempPath $temp
+            $python = $bootstrap.Path
+            $actions.Add(@{ name = 'Python'; action = $bootstrap.Action; source = $bootstrap.Source })
         } else {
-            Invoke-Installer 'Python' $package @('/quiet', '/norestart',
-                ('/log "{0}"' -f (Join-Path $log 'python-install.log')),
-                'InstallAllUsers=1', ('TargetDir="{0}"' -f $pythonRoot),
-                'Include_pip=1', 'Include_launcher=0', 'Include_test=0', 'Include_doc=0', 'Include_tcltk=0', 'PrependPath=0')
-            Test-PsubProvisioningBootstrap -Path $python -ExpectedVersion $manifest.python.version
+            $package = Get-VerifiedArtifact $manifest.python.installer
+            if (Test-Path -LiteralPath $python) {
+                Test-PsubProvisioningBootstrap -Path $python -ExpectedVersion $manifest.python.version
+                $actions.Add(@{ name = 'Python'; action = 'already-compliant' })
+            } else {
+                Invoke-Installer 'Python' $package @('/quiet', '/norestart',
+                    ('/log "{0}"' -f (Join-Path $log 'python-install.log')),
+                    'InstallAllUsers=1', ('TargetDir="{0}"' -f $pythonRoot),
+                    'Include_pip=1', 'Include_launcher=0', 'Include_test=0', 'Include_doc=0', 'Include_tcltk=0', 'PrependPath=0')
+                Test-PsubProvisioningBootstrap -Path $python -ExpectedVersion $manifest.python.version
+            }
         }
         $probe = Join-Path $temp 'venv-probe'
         & $python -B -I -m venv $probe
@@ -284,6 +292,7 @@ try {
             architecture = 'x64'
             sha256 = (Get-FileHash -LiteralPath $python -Algorithm SHA256).Hash
         }
+        if ($HostedBootstrap) { $evidence.bootstrapPython.source = $bootstrap.Source }
         if ($TestCompatibility) { Test-ReleaseCompatibility $python $tar }
     }
 
