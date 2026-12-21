@@ -1,9 +1,10 @@
 """Local PSUB3-B workflow fixtures. No GitHub dispatch or Windows provisioning."""
 
+from contextlib import chdir
 import json
 import os
 from pathlib import Path
-from subprocess import TimeoutExpired
+from subprocess import run, TimeoutExpired
 import sys
 import tempfile
 import unittest
@@ -104,6 +105,36 @@ class ApprovalTests(unittest.TestCase):
                 verified_record(path, digest(path), changed)
         with self.assertRaisesRegex(ValueError, "promotion"):
             request_record(enabled, "release")
+
+    def test_windows_checkout_preserves_approved_manifest_digest(self):
+        repository = Path(__file__).resolve().parents[1]
+        manifest = Path("provisioning/windows-build-tools.json")
+        enabled = context(PSUB_PROFILE="windows-preflight", PSUB_WINDOWS_ENABLED="true",
+                          PSUB_RECIPIENT_FINGERPRINT="A" * 40,
+                          PSUB_RECIPIENT_KEY="-----BEGIN PGP PUBLIC KEY BLOCK-----\nfixture")
+        with chdir(repository):
+            approved = request_record(enabled, "build")
+        with tempfile.TemporaryDirectory() as work:
+            checkout = Path(work)
+            git = ["git", "-C", str(checkout), "-c", "core.autocrlf=true"]
+            run([*git, "init", "--quiet"], check=True, capture_output=True)
+            (checkout / ".gitattributes").write_bytes((repository / ".gitattributes").read_bytes())
+            copied_manifest = checkout / manifest
+            copied_manifest.parent.mkdir()
+            copied_manifest.write_bytes((repository / manifest).read_bytes())
+            run([*git, "add", "--", ".gitattributes", str(manifest)], check=True, capture_output=True)
+            copied_manifest.unlink()
+            run([*git, "checkout", "--", str(manifest)], check=True, capture_output=True)
+            self.assertNotIn(b"\r\n", copied_manifest.read_bytes())
+
+            request = checkout / "build.json"
+            request.write_bytes((json.dumps(approved, sort_keys=True, indent=2) + "\n").encode())
+            checksum = digest(request)
+            with chdir(checkout):
+                self.assertEqual(verified_record(request, checksum, request_record(enabled, "build")), approved)
+                copied_manifest.write_bytes(copied_manifest.read_bytes() + b"\n")
+                with self.assertRaisesRegex(ValueError, "differs"):
+                    verified_record(request, checksum, request_record(enabled, "build"))
 
 
 class ArtifactTests(unittest.TestCase):
