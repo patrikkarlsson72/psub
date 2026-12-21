@@ -827,6 +827,19 @@ try {
         }
         $isolatedEnvironment['VCRedistDir'] = $env:VCRedistDir
         $env:VCRedistDir = (Get-Item -LiteralPath $redist).FullName.TrimEnd('\') + '\'
+    } elseif ($qualification -and $targetVersion -eq '3.12.16') {
+        $redist = $env:VCToolsRedistDir
+        $runtimeDirectory = if ($redist) {
+            Get-ChildItem -Path (Join-Path $redist 'x64\Microsoft.VC*.CRT') -Directory -ErrorAction SilentlyContinue
+        }
+        if (@($runtimeDirectory).Count -ne 1 -or -not $runtimeDirectory) {
+            throw 'The 3.12.16 qualification requires the selected Visual Studio x64 redistributable.'
+        }
+        $verifyCrt = Join-Path (Split-Path -Parent $PSScriptRoot) '.github/psub/Verify-SentinelCrt.ps1'
+        & $verifyCrt -RequestPath $BootstrapQualificationRequest -CrtDirectory $runtimeDirectory.FullName
+        Write-Info "Verified Visual Studio CRT for 3.12.16: $($qualification.Request.sentinel.crt.version)"
+        $isolatedEnvironment['VCRedistDir'] = $env:VCRedistDir
+        $env:VCRedistDir = (Get-Item -LiteralPath $redist).FullName.TrimEnd('\') + '\'
     }
 
     if ($Unattended) {

@@ -100,6 +100,7 @@ def validate_candidate(request, release_root, receipt_path):
     validation = metadata["ArtifactValidation"]
     artifacts = validation["artifactSha256"]
     payloads = validation["externalPayloads"]
+    inventory = request["sentinel"].get("inventory")
     if (metadata["RepoCommit"] != request["commit"] or metadata["RepoDirty"] is not False
             or metadata["SourceVersion"] != request["targetVersion"]
             or metadata["SourceVerification"]["actualSha256"] != request["sourceSha256"]
@@ -108,6 +109,9 @@ def validate_candidate(request, release_root, receipt_path):
             or len(artifacts) != 48 or len(set(payloads)) != 12 or not set(payloads) <= artifacts.keys()
             or validation["zipSha256"].lower() != digest(release_zip)):
         raise PreflightError("candidate evidence did not match the approved source or qualification inventory")
+    if inventory and (set(artifacts) != set(inventory["artifactNames"]) or
+                      set(payloads) != set(inventory["externalPayloads"])):
+        raise PreflightError("candidate inventory differs from the PSUB2 reference")
     for name in ("artifact-sha256.txt", "pip-freeze.txt", "summary.html", "summary.txt"):
         if (evidence / name).stat().st_size == 0:
             raise PreflightError("candidate evidence file is empty")
@@ -140,10 +144,14 @@ def build_candidate(request, root, report, volumes, provisioned):
                 raise PreflightError("provisioning did not use the approved NuGet qualification bootstrap")
     with stage("source and CRT verification"):
         source = verify_source(request, root)
-        crt_directory = extract_crt(request, root)
-        verify_crt(request_path, logs / "crt-input.log", "-CrtDirectory", crt_directory)
+        crt_directory = None
+        if config["crt"].get("source") != "visual-studio":
+            crt_directory = extract_crt(request, root)
+            verify_crt(request_path, logs / "crt-input.log", "-CrtDirectory", crt_directory)
         report["verifiedInputs"] = {"sourceSha256": request["sourceSha256"],
-                                    "sourceSigner": config["sourceSigner"], "crt": config["crt"]}
+                                    "sourceSigner": config["sourceSigner"]}
+        if crt_directory is not None:
+            report["verifiedInputs"]["crt"] = config["crt"]
     with stage("pre-compilation disk check"):
         report["beforeCompilation"] = sample_disk(volumes)
         check_disk(report["beforeCompilation"], report, "beforeCompilation")
@@ -154,7 +162,9 @@ def build_candidate(request, root, report, volumes, provisioned):
         log = logs / "build.log"
         receipt = logs / "build.result.log"
         env = windows_environment()
-        env.update(VCREDISTDIR=str(crt_directory.parent.parent), TEMP=str(temp), TMP=str(temp))
+        env.update(TEMP=str(temp), TMP=str(temp))
+        if crt_directory is not None:
+            env["VCREDISTDIR"] = str(crt_directory.parent.parent)
         env["PATH"] = str(Path(os.environ["ProgramFiles"]) / "Git" / "cmd") + os.pathsep + os.environ["PATH"]
         command = windows_command(Path("Script/Build-PythonRelease.ps1")) + [
             "-Unattended", "-ArchivePath", str(source), "-ExpectedSha256", request["sourceSha256"],
@@ -168,6 +178,8 @@ def build_candidate(request, root, report, volumes, provisioned):
                                            sample_memory=available_memory)
         if report["build"]["exitCode"]:
             raise PreflightError(f'build process exited {report["build"]["exitCode"]}')
+        if crt_directory is None:
+            report["verifiedInputs"]["crt"] = config["crt"]
         check_disk(report["build"]["minimum"], report, "reserve")
     with stage("candidate and installer verification"):
         candidate = validate_candidate(request, release_root, receipt)
