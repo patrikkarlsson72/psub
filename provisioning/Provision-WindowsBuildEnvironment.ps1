@@ -221,7 +221,6 @@ try {
 
     # Import only the existing discovery helpers. Parsing the build script does not invoke its pipeline.
     $script:LogPath = Join-Path $log 'psub-discovery.log'
-    $script:Stage = 'provisioning-discovery'
     $script:NativeCommandIndex = 0
     $script:FailureKind = $null
     $StageTimeoutSeconds = 120

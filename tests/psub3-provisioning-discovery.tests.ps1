@@ -33,17 +33,37 @@ try {
     'function Unclosed {' | Set-Content -LiteralPath $fixture
     Assert-Fails { Get-PsubProvisioningDiscoveryScript $fixture } 'could not be parsed'
 
-    $script:LogPath = Join-Path $root 'discovery.log'
-    $script:Stage = 'provisioning-discovery'
-    $script:NativeCommandIndex = 0
-    $script:FailureKind = $null
-    $StageTimeoutSeconds = 120
-    $ProgressCallback = $null
-    $shellName = if ($PSVersionTable.PSEdition -eq 'Desktop') { 'powershell.exe' } elseif ($env:OS -eq 'Windows_NT') { 'pwsh.exe' } else { 'pwsh' }
-    $shell = Join-Path $PSHOME $shellName
-    $native = Invoke-Cmd -Command $shell -Arguments @('-NoProfile', '-NonInteractive', '-Command', 'Write-Output PSUB-native-fixture')
-    if ($native.ExitCode -ne 0 -or (Get-Content -LiteralPath $native.StdoutPath -Raw).Trim() -ne 'PSUB-native-fixture') {
-        throw 'Imported native runner could not capture fixture output.'
+    # Run the production initialization in script scope with its real parameter block.
+    # Leave installers and the Windows toolchain probes out of the fixture.
+    $tokens = $null
+    $errors = $null
+    $provisioner = Join-Path $repository 'provisioning/Provision-WindowsBuildEnvironment.ps1'
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($provisioner, [ref]$tokens, [ref]$errors)
+    if ($errors) { throw 'Could not parse the provisioning script.' }
+    $initialization = [regex]::Match($ast.Extent.Text, '(?ms)^    \$script:LogPath = .*?(?=^    \$detected = )')
+    if (-not $initialization.Success) { throw 'Could not locate discovery initialization.' }
+    $stageFixture = Join-Path $root 'discovery-stage.ps1'
+    $body = @'
+$ErrorActionPreference = 'Stop'
+$log = Join-Path $WorkRoot $Stage
+$null = New-Item -ItemType Directory -Path $log
+'@
+    $probe = @'
+$shellName = if ($PSVersionTable.PSEdition -eq 'Desktop') { 'powershell.exe' } elseif ($env:OS -eq 'Windows_NT') { 'pwsh.exe' } else { 'pwsh' }
+$shell = Join-Path $PSHOME $shellName
+$native = Invoke-Cmd -Command $shell -Arguments @('-NoProfile', '-NonInteractive', '-Command', 'Write-Output PSUB-native-fixture')
+if ($native.ExitCode -ne 0 -or (Get-Content -LiteralPath $native.StdoutPath -Raw).Trim() -ne 'PSUB-native-fixture') {
+    throw 'Imported native runner could not capture fixture output.'
+}
+[pscustomobject]@{ Stage = $Stage; NativeLog = Split-Path -Leaf $native.StdoutPath }
+'@
+    @($ast.ParamBlock.Extent.Text, $body, $initialization.Value, $probe) |
+        Set-Content -LiteralPath $stageFixture -Encoding UTF8
+    foreach ($mode in 'Toolchain', 'All') {
+        $result = & $stageFixture -WorkRoot $root -Stage $mode
+        if ($result.Stage -ne $mode -or $result.NativeLog -ne "psub-discovery.log.01-$mode.stdout.log") {
+            throw "Discovery did not preserve the provisioning mode '$mode'."
+        }
     }
 
     $vs = Join-Path $root 'Visual Studio fixture'
