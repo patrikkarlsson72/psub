@@ -37,6 +37,9 @@ def provision(work, logs, volumes, report, pass_number):
     before = set(work.glob("runs/*/evidence.json"))
     script = Path("provisioning/Provision-WindowsBuildEnvironment.ps1").resolve(strict=True)
     powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    # Python inherits the workflow's PowerShell 7 module paths. Let Windows
+    # PowerShell build its own defaults so it loads the 5.1 utility module.
+    child_env = {name: value for name, value in os.environ.items() if name.casefold() != "psmodulepath"}
     initial = sample_disk(volumes)
     minimum = initial.copy()
 
@@ -44,7 +47,7 @@ def provision(work, logs, volumes, report, pass_number):
         process = subprocess.Popen(
             [str(powershell), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned",
              "-File", str(script), "-Stage", "All", "-WorkRoot", str(work)],
-            stdout=log, stderr=subprocess.STDOUT,
+            env=child_env, stdout=log, stderr=subprocess.STDOUT,
         )
         while True:
             try:

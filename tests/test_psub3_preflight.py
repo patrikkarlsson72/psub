@@ -270,6 +270,60 @@ class ArtifactTests(unittest.TestCase):
 
 
 class ProvisioningTests(unittest.TestCase):
+    def test_windows_powershell_child_does_not_inherit_the_parent_module_path(self):
+        inherited = {"SystemRoot": "windows fixture", "PsModulePath": "PowerShell 7 modules",
+                     "PSUB_TEST_MARKER": "keep"}
+        with tempfile.TemporaryDirectory() as work, patch.dict(os.environ, inherited):
+            root = Path(work)
+            process = Mock()
+            process.wait.return_value = 3010
+            with patch("preflight.subprocess.Popen", return_value=process) as spawn, \
+                 patch("preflight.sample_disk", return_value={"D:": 100}):
+                with self.assertRaisesRegex(ValueError, "restart"):
+                    provision(root / "work", root, ["D:"], {"passes": []}, 1)
+            child = {key.casefold(): value for key, value in spawn.call_args.kwargs["env"].items()}
+            self.assertNotIn("psmodulepath", child)
+            self.assertEqual(child["systemroot"], "windows fixture")
+            self.assertEqual(child["psub_test_marker"], "keep")
+            self.assertEqual(os.environ["PsModulePath"], "PowerShell 7 modules")
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows PowerShell 5.1")
+    def test_windows_powershell_retains_sha256_verification(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            module = root / "parent-modules" / "Microsoft.PowerShell.Utility"
+            module.mkdir(parents=True)
+            (module / "Microsoft.PowerShell.Utility.psm1").write_text(
+                "function Get-FileHash { throw 'Wrong module selected.' }\n"
+                "Export-ModuleMember -Function Get-FileHash\n", encoding="ascii",
+            )
+            scripts = root / "provisioning"
+            scripts.mkdir()
+            (scripts / "Provision-WindowsBuildEnvironment.ps1").write_text(
+                """param([string]$WorkRoot, [string]$Stage)
+$ErrorActionPreference = 'Stop'
+$file = Join-Path $PSScriptRoot 'payload [fixture]'
+$hash = Get-FileHash -LiteralPath $file -Algorithm SHA256
+if ($hash.Hash -ne 'BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD') {
+    throw 'Fixture SHA-256 mismatch.'
+}
+$receipt = Join-Path $WorkRoot 'runs/fixture'
+$null = New-Item -Path $receipt -ItemType Directory -Force
+'{"status":"passed","exitCode":0}' | Set-Content -LiteralPath (Join-Path $receipt 'evidence.json')
+""", encoding="ascii",
+            )
+            payload = scripts / "payload [fixture]"
+            payload.write_bytes(b"abc")
+            with chdir(root), patch.dict(os.environ, {"PSModulePath": str(module.parent)}):
+                report = {"passes": []}
+                drive = root.anchor
+                self.assertEqual(provision(root / "valid", root, [drive], report, 1)["status"], "passed")
+                payload.write_bytes(b"tampered")
+                with self.assertRaisesRegex(ValueError, "PowerShell exit"):
+                    provision(root / "invalid", root, [drive], report, 2)
+            self.assertIn(b"Fixture SHA-256 mismatch.", (root / "provision-2.log").read_bytes())
+            self.assertFalse((root / "invalid" / "runs").exists())
+
     def test_workspace_uses_runner_temp_instead_of_drive_root(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
