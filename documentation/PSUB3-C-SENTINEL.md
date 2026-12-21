@@ -1,6 +1,6 @@
 # PSUB3-C hosted sentinel
 
-The hosted build and encrypted evidence retrieval are approved. Installer qualification remains pending the focused in-place upgrade check below. Use [the PSUB3 plan](PSUB3-IMPLEMENTATION-PLAN.md) and [PSUB2-E approval](PSUB2-E-FINAL-REVIEW.md) as the baseline.
+**PSUB3-C is approved.** Hosted run 50810109686, encrypted evidence retrieval, and the focused Windows upgrade qualification passed. Use [the PSUB3 plan](PSUB3-IMPLEMENTATION-PLAN.md) and [PSUB2-E approval](PSUB2-E-FINAL-REVIEW.md) as the baseline.
 
 ## Scope and approvals
 
@@ -21,7 +21,7 @@ The source-signature verification needs access to python.org and the release-man
 
 [Run 50810109686](https://github.com/patrikkarlsson72/psub/actions/runs/50810109686) passed on attempt 1 after manual solo build approval on protected `main` at commit `79861c32aad62358869c5c9abf93a5de35c127d3`. The `windows-2022` runner used image `20261213.394.1`, MSVC `14.44.35207`, SDK `10.0.26100.0` and the approved NuGet CPython 3.14.10 x64 bootstrap. Provisioning passed with eight package hashes matched to the manifest. The source signature, source SHA-256, pinned CRT inputs and both packaged CRT file versions passed. The CPython 3.13.18 x64 terminal receipt reported `success`, stage `complete`, exit code `0` and 1,915 seconds.
 
-The [Actions evidence artifact](https://github.com/patrikkarlsson72/psub/actions/runs/50810109686/artifacts/17442694736) contained only `windows-sentinel.zip.gpg`. The downloaded archive matched GitHub's SHA-256, decrypted with the operator's local key, and contained the same request as the manual approval. The candidate ZIP and all 48 member SHA-256 values matched Build Evidence, including the 12 external payloads. Keep the local evidence copy available for the upgrade check since the Actions artifact has a 30-day retention period. Keep the key, decrypted evidence and raw logs private.
+The [Actions evidence artifact](https://github.com/patrikkarlsson72/psub/actions/runs/50810109686/artifacts/17442694736) contained only `windows-sentinel.zip.gpg`. The downloaded archive matched GitHub's SHA-256, decrypted with the operator's local key, and contained the same request as the manual approval. The candidate ZIP and all 48 member SHA-256 values matched Build Evidence, including the 12 external payloads. Retain the local evidence copy because the Actions artifact has a 30-day retention period. Keep the key, decrypted evidence and raw logs private.
 
 | Item | SHA-256 |
 |---|---|
@@ -38,13 +38,34 @@ The [Actions evidence artifact](https://github.com/patrikkarlsson72/psub/actions
 
 The 2/4 GiB reserves also held after packaging, encryption and upload. The encrypted disk report gives the sampled figures above. The later reserve checks are confirmed by the workflow outcome. The sentinel switch was reset to `false` after completion. The release jobs were skipped.
 
-## Pending focused upgrade check
+## Approved focused upgrade result
+
+The existing run 50810109686 candidate was tested in the offline Windows x64 guest `PSUB3-C-upgrade`, using a fresh disposable QCOW2 overlay backed by `PSUBmachine-installer-test`. The guest verified the candidate ZIP and bundle SHA-256 from read-only virtual optical media. The Python.org 3.13.17 x64 predecessor passed SHA-256 and Python Software Foundation Authenticode verification. The guest was shut down after qualification. The base domain definition and backing disk metadata matched their preflight records.
+
+The artifact paths, 12 external payload names, and eight installed MSI package names and versions matched PSUB2-D. The eight MSI cache GUIDs differed. The hosted build and PSUB2-D used MSVC `14.44.35207`. The hosted build used the approved NuGet bootstrap. The earlier installer matrix remains covered by PSUB0–PSUB2. [PSUB2-D results](PSUB2-D-RESULTS.md#corrected-installer)
+
+| Check | Result |
+|---|---|
+| Install signed 3.13.17 x64 | Exit `0` in 56.0 s. The interpreter reported 3.13.17 AMD64 with 64-bit pointers. |
+| Upgrade with the hosted candidate | Exit `0` in 216.5 s. Burn recorded `MajorUpgrade`. The 3.13.18 AMD64 interpreter started in the predecessor directory, which the machine-wide Python registration still referenced. The predecessor bundle registration was removed. |
+| Uninstall 3.13.18 | Exit `0` in 83.5 s. The interpreter, both app-local CRT DLLs, and the test's Python 3.13 registrations were removed. |
+
+Both DLLs were hashed in the installed runtime directory before uninstall. Windows reported file version `14.52.37029.0` for both files, and both SHA-256 values matched the approved pins. [Sentinel CRT pins](../.github/psub/sentinel.json)
+
+| Installed DLL | Observed SHA-256 |
+|---|---|
+| `vcruntime140.dll` | `eb1ee979bf02324712346e5bdbfc59c785388bc50d18cc2688aae4b0734915a0` |
+| `vcruntime140_1.dll` | `a14b4a42a2c6df04d6d53a8340816023d953406f7f3d94996c7cab30c414ff63` |
+
+The qualification receipt and Burn/MSI logs remain in the private evidence archive on the external SSD. The archive SHA-256 is `6b2d5f4af0eeec824d7a4d4fad118cfb3d8b2d48adf7f4328652db9ded8f23e0`. The check reused the existing candidate.
+
+### Upgrade procedure
 
 Use the existing run 50810109686 candidate on one disposable supported Windows x64 client. Use the signed Python.org 3.13.17 x64 installer as the predecessor. Compare the candidate package identities, payload inventory and toolchain with the retained PSUB2-D evidence before installation. Record differences and resolve any material change before accepting the sentinel. Reuse PSUB0–PSUB2 evidence for the existing installer matrix. [PSUB2-D upgrade baseline](PSUB2-D-RESULTS.md#corrected-installer) · [Python 3.13.17 release files](https://www.python.org/downloads/release/python-31317/#files)
 
-1. Start from a clean disposable Windows snapshot. Transfer the verified candidate ZIP and the predecessor installer. On the guest, check the candidate ZIP and bundle SHA-256 against the table above. Extract the full ZIP and keep the bundle beside its companion payloads. Verify the predecessor against the Python.org SHA-256 and confirm that `Get-AuthenticodeSignature` reports a valid Python Software Foundation signature.
+1. Start a disposable Windows guest from a fresh overlay backed by the installer-test disk. Transfer the verified candidate ZIP and the predecessor installer. On the guest, check the candidate ZIP and bundle SHA-256 against the table above. Extract the full ZIP and keep the bundle beside its companion payloads. Verify the predecessor against the Python.org SHA-256 and confirm that `Get-AuthenticodeSignature` reports a valid Python Software Foundation signature.
 2. Install the predecessor all-users from an elevated session using `/quiet /norestart InstallAllUsers=1 Include_launcher=0 PrependPath=0` and a dedicated `/log` path. Require exit code 0. Record the install directory and confirm that the executable at that path reports 3.13.17 x64. Keep the predecessor installed.
-3. Run the existing 3.13.18 bundle from the extracted candidate folder with the same scope and a separate log. Require exit code 0 and a related-bundle `MajorUpgrade` in the Burn log. Confirm that the x64 machine-wide Python registration still points to the original install directory, and that only the upgraded bundle remains registered.
+3. Run the existing 3.13.18 bundle from the extracted candidate folder with the same scope and a separate log. Require exit code 0 and a related-bundle `MajorUpgrade` in the Burn log. Confirm that the x64 machine-wide Python registration still points to the original install directory. Include the executing account's per-user uninstall registry when checking that only the upgraded Burn bundle remains registered.
 4. Start `python.exe` by absolute path in that directory and require exit code 0, version 3.13.18 and x64. Hash both app-local CRT DLLs from that same directory using the check below. Record the installed hashes and require both to match the approved candidate's pins.
 5. Uninstall using the candidate bundle with `/quiet /uninstall /norestart` and a separate log. Require exit code 0 and verify that the interpreter, both app-local DLLs and the test's Python 3.13 registrations are gone. Record installer exit codes, Burn upgrade detection, runtime version and architecture, installed CRT hashes and uninstall results. Keep the logs with the private qualification evidence. A failed or missing check leaves installer qualification open.
 
