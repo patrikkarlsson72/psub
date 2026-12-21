@@ -11,6 +11,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+$scriptDirectory = Join-Path (Split-Path -Parent $PSScriptRoot) 'Script'
+. (Join-Path $scriptDirectory 'PythonVersionPolicy.ps1')
+. (Join-Path $PSScriptRoot 'PsubProvisioningDiscovery.ps1')
 $manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'windows-build-tools.json') -Raw | ConvertFrom-Json
 if ($TestCompatibility -and $Stage -ne 'All') {
     throw '-TestCompatibility requires the All stage.'
@@ -101,13 +104,6 @@ function Test-GitVersion {
     $version = & $path --version
     if ($LASTEXITCODE -eq 0 -and $version -eq "git version $($manifest.git.version)") { return $path }
     throw "Existing Git version differs from the pin: $version. Review it before changing the installation."
-}
-
-function Test-BootstrapPython($Path) {
-    $version = & $Path -B -I -c 'import platform,sys; print(sys.version.split()[0],platform.machine())'
-    if ($LASTEXITCODE -ne 0 -or $version -ne "$($manifest.python.version) AMD64") {
-        throw 'Bootstrap Python did not report the pinned version and x64 architecture.'
-    }
 }
 
 function Invoke-CompatibilityProbe($Name, $Executable, [string[]]$Arguments, $Directory) {
@@ -224,22 +220,13 @@ try {
     foreach ($archive in $manifest.packaging.archives) { $null = Get-VerifiedArtifact $archive }
 
     # Import only the existing discovery helpers. Parsing the build script does not invoke its pipeline.
-    $build = Join-Path (Split-Path -Parent $PSScriptRoot) 'Script\Build-PythonRelease.ps1'
-    $tokens = $null
-    $parseErrors = $null
-    $ast = [System.Management.Automation.Language.Parser]::ParseFile($build, [ref]$tokens, [ref]$parseErrors)
-    if ($parseErrors) { throw 'The existing PSUB CLI could not be parsed.' }
-    $names = @('Get-VsWherePath', 'Get-InstalledWindowsSdkVersions', 'Resolve-WindowsSdkVersion',
-        'Get-VisualStudioInstallations', 'Find-VisualStudioInstallation', 'Import-VisualStudioEnvironment',
-        'Test-IsWindowsAppsPythonAlias')
-    $definitions = @($ast.FindAll({
-        param($node)
-        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $names
-    }, $false))
-    if ($definitions.Count -ne $names.Count) { throw 'PSUB discovery helpers changed. Review the provisioning probe.' }
-    function Write-Info($Message) { Write-Host $Message }
-    function Write-Err($Message) { Write-Warning $Message }
-    . ([scriptblock]::Create(($definitions.Extent.Text -join [Environment]::NewLine)))
+    $script:LogPath = Join-Path $log 'psub-discovery.log'
+    $script:Stage = 'provisioning-discovery'
+    $script:NativeCommandIndex = 0
+    $script:FailureKind = $null
+    $StageTimeoutSeconds = 120
+    $ProgressCallback = $null
+    . (Get-PsubProvisioningDiscoveryScript (Join-Path $scriptDirectory 'Build-PythonRelease.ps1'))
     $detected = Find-VisualStudioInstallation
     if (-not $detected -or $detected.Path -ne $vs.installationPath -or
         (Resolve-WindowsSdkVersion -RequestedVersion $sdkVersion) -ne $sdkVersion) {
@@ -273,16 +260,15 @@ try {
         $package = Get-VerifiedArtifact $manifest.python.installer
         $pythonRoot = Join-Path $env:ProgramFiles $manifest.python.directory
         $python = Join-Path $pythonRoot 'python.exe'
-        if (Test-IsWindowsAppsPythonAlias -Path $python) { throw 'Bootstrap path resolves to an unsupported Windows Apps alias.' }
         if (Test-Path -LiteralPath $python) {
-            Test-BootstrapPython $python
+            Test-PsubProvisioningBootstrap -Path $python -ExpectedVersion $manifest.python.version
             $actions.Add(@{ name = 'Python'; action = 'already-compliant' })
         } else {
             Invoke-Installer 'Python' $package @('/quiet', '/norestart',
                 ('/log "{0}"' -f (Join-Path $log 'python-install.log')),
                 'InstallAllUsers=1', ('TargetDir="{0}"' -f $pythonRoot),
                 'Include_pip=1', 'Include_launcher=0', 'Include_test=0', 'Include_doc=0', 'Include_tcltk=0', 'PrependPath=0')
-            Test-BootstrapPython $python
+            Test-PsubProvisioningBootstrap -Path $python -ExpectedVersion $manifest.python.version
         }
         $probe = Join-Path $temp 'venv-probe'
         & $python -B -I -m venv $probe
