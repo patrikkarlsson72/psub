@@ -1,0 +1,48 @@
+{
+  "3.13.18": {
+    "enabled": true,
+    "architecture": "x64",
+    "buildMode": "standard",
+    "runner": "windows-2022",
+    "sourceUrl": "https://www.python.org/ftp/python/3.13.18/Python-3.13.18.tar.xz",
+    "sourceSha256": "abb0102e6d4ae027509bcb82327d9dd85515b44a3ba8ad538cfc5e9847029f68",
+    "bootstrap": "3.14.10",
+    "bootstrapArchitecture": "x64",
+    "manifestSha256": "299ca415e3b6e50af36ccfa8222078fd45d66a8a3910001b463b0294b1b94326",
+    "qualification": {
+      "status": "qualified",
+      "run": "50810109686",
+      "evidence": "documentation/PSUB3-C-SENTINEL.md#approved-hosted-result"
+    },
+    "sentinel": {
+      "sdk": "10.0.26100.0",
+      "sourceSigner": "7169605F62C751356D054A26A821E680E5FA6305",
+      "crt": {
+        "url": "https://download.visualstudio.microsoft.com/download/pr/aad09a18-fd5d-45d3-91e5-9fc87e932d9f/40d09d7e3ee369b84c7fb47cb76e773c54f2614e24d72fbcbf38a3821f67f86b/Microsoft.VC.14.52.CRT.Redist.X64.base.vsix",
+        "sha256": "40d09d7e3ee369b84c7fb47cb76e773c54f2614e24d72fbcbf38a3821f67f86b",
+        "version": "14.52.37029.0",
+        "memberRoot": "Contents/VC/Redist/MSVC/14.52.37025/x64/Microsoft.VC145.CRT/",
+        "files": {
+          "vcruntime140.dll": "eb1ee979bf02324712346e5bdbfc59c785388bc50d18cc2688aae4b0734915a0",
+          "vcruntime140_1.dll": "a14b4a42a2c6df04d6d53a8340816023d953406f7f3d94996c7cab30c414ff63"
+        }
+      },
+      "diskGiB": {
+        "beforeProvisioning": {
+          "os": 10,
+          "work": 12
+        },
+        "beforeCompilation": {
+          "os": 5,
+          "work": 10
+        },
+        "reserve": {
+          "os": 2,
+          "work": 4
+        }
+      },
+      "sourceSignatureUrl": "https://www.python.org/ftp/python/3.13.18/Python-3.13.18.tar.xz.asc",
+      "sourceKeyUrl": "https://keys.openpgp.org/vks/v1/by-fingerprint/7169605F62C751356D054A26A821E680E5FA6305"
+    }
+  }
+}

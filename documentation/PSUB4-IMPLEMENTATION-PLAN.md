@@ -1,12 +1,14 @@
 # PSUB4 implementation plan
 
-Status is draft for review. Start with one manually selected CPython version and reuse the approved Windows build engine. Qualify new bootstrap and target pairs explicitly. Add independent team operation before granting access to private promotion, signing or customer delivery.
+PSUB4-A is implemented for review. The later steps remain draft. Qualify new bootstrap and target pairs explicitly. Add independent team operation before granting access to private promotion, signing or customer delivery.
 
 ## Starting point
 
 PSUB3 is closed with limitations. The approved PSUB3-C run built standard CPython 3.13.18 x64 with the CPython 3.14.10 x64 NuGet bootstrap. It verified encrypted retrieval, disk reserves and the focused in-place upgrade from signed 3.13.17, including the installed CRT hashes and uninstall. Use the approved PSUB0–PSUB2 records for the existing installer matrix and the PSUB3-C record for hosted qualification. Preserve the current Windows CLI and provisioning checks. [PSUB3 closeout](PSUB3-IMPLEMENTATION-PLAN.md#psub3-closeout) · [PSUB3-C results](PSUB3-C-SENTINEL.md) · [PSUB2-E approval](PSUB2-E-FINAL-REVIEW.md)
 
 ## A. Simple version selection
+
+The [PSUB4 build workflow](../.github/workflows/psub4-build.yml) and [reviewed target catalog](../.github/psub/build-targets.json) implement this scope for standard 3.13.18 x64. The catalog matches the retained PSUB3-C qualification inputs, including the provisioning manifest from the producing commit. The workflow reuses the existing Windows enable variable and build approval environments. Independent review is the default, with an explicit Solo choice for individually authorized builds. The [operator guide](../RELEASE-OPERATOR-GUIDE.md#build-a-qualified-cpython-version) describes dispatch and encrypted evidence retrieval.
 
 Expose one version field in a manual dispatch on protected `main`. The operator enters an exact final version, such as `3.13.18`. Resolve it against one reviewed, version-controlled catalog before scheduling Windows work or requesting approval. Reject unknown, disabled and unqualified entries. Keep standard x64 fixed for the initial scope. Show the resolved target, runner, source and bootstrap in the build request so the operator does not have to supply download URLs, hashes or toolchain arguments.
 
@@ -55,4 +57,4 @@ Plan authenticated downloads with entitlement expiry and revocation. Deliver the
 
 ## Review decisions
 
-Approve version selection and the initial catalog scope first. Resolve the 3.14.11 security follow-up and agree on the team roles before enabling independent operation. Select storage and signing services only after reviewing their access and cost model. Approve the customer artifact contract and delivery controls before any commercial publication. This draft authorizes planning only.
+Review the initial version selection and catalog. Resolve the 3.14.11 security follow-up and agree on the team roles before enabling independent operation. Select storage and signing services only after reviewing their access and cost model. Approve the customer artifact contract and delivery controls before any commercial publication. The later draft steps authorize planning only.

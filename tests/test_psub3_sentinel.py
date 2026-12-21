@@ -8,20 +8,24 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from test_psub3_preflight import context
-from approval import digest, request_record
+from test_psub3_preflight import context, decision
+from approval import TARGET_CATALOG, digest, request_record, reviewer_for, verified_record
 from payload import gpg, primary_fingerprints
 from preflight import PreflightError, check_disk, gather, run_workspace
 from sentinel import extract_crt, validate_candidate
 
 
 class SentinelTests(unittest.TestCase):
-    def request(self):
-        return request_record(context(
+    def build_context(self, **changes):
+        return {**context(
             PSUB_PROFILE="windows-sentinel", PSUB_SENTINEL_ENABLED="true",
+            PSUB_TARGET_VERSION="3.13.18",
             PSUB_RECIPIENT_FINGERPRINT="A" * 40,
             PSUB_RECIPIENT_KEY="-----BEGIN PGP PUBLIC KEY BLOCK-----\nfixture",
-        ), "build")
+        ), **changes}
+
+    def request(self):
+        return request_record(self.build_context(), "build")
 
     def test_request_binds_inputs_and_has_no_release_path(self):
         env = context(PSUB_PROFILE="windows-sentinel", PSUB_WINDOWS_ENABLED="true")
@@ -33,6 +37,78 @@ class SentinelTests(unittest.TestCase):
         self.assertEqual((record["target"], record["bootstrap"]), ("3.13.18 x64", "3.14.10"))
         self.assertEqual(record["sentinel"]["crt"]["version"], "14.52.37029.0")
         self.assertEqual(record["sentinel"]["diskGiB"]["reserve"], {"os": 2, "work": 4})
+
+    def test_operator_version_resolves_to_qualified_inputs(self):
+        record = self.request()
+        self.assertEqual(record["targetVersion"], "3.13.18")
+        self.assertEqual((record["architecture"], record["buildMode"]), ("x64", "standard"))
+        self.assertEqual((record["runner"], record["bootstrapArchitecture"]), ("windows-2022", "x64"))
+        self.assertEqual(record["sourceSha256"], "abb0102e6d4ae027509bcb82327d9dd85515b44a3ba8ad538cfc5e9847029f68")
+        self.assertEqual(record["manifestSha256"], "299ca415e3b6e50af36ccfa8222078fd45d66a8a3910001b463b0294b1b94326")
+        self.assertEqual(record["sentinel"]["sourceSigner"], "7169605F62C751356D054A26A821E680E5FA6305")
+        self.assertEqual(record["sentinel"]["sdk"], "10.0.26100.0")
+        self.assertEqual(record["qualification"]["run"], "50810109686")
+        self.assertEqual(record["catalogSha256"], digest(TARGET_CATALOG))
+
+    def test_operator_build_uses_the_selected_approval_policy(self):
+        independent = self.request()
+        self.assertEqual(independent["environment"], "psub3-build")
+        with self.assertRaisesRegex(ValueError, "Independent reviewer"):
+            reviewer_for([decision(independent, "abc", "operator")], independent, "abc")
+
+        for configured_operator in ("", "someone-else"):
+            with self.subTest(configured_operator=configured_operator), self.assertRaisesRegex(
+                ValueError, "Solo pilot is not authorized",
+            ):
+                request_record(self.build_context(PSUB_MODE="solo", PSUB_SOLO_OPERATOR=configured_operator), "build")
+
+        solo = request_record(self.build_context(PSUB_MODE="solo", PSUB_SOLO_OPERATOR="operator"), "build")
+        self.assertEqual(solo["environment"], "psub3-build-solo")
+        self.assertIsNone(reviewer_for([decision(independent, "abc")], solo, "abc"))
+        with self.assertRaisesRegex(ValueError, "Unexpected solo reviewer"):
+            reviewer_for([decision(solo, "abc")], solo, "abc")
+        with self.assertRaisesRegex(ValueError, "did not bind"):
+            reviewer_for([decision(solo, "abc", "operator")], solo, "def")
+        self.assertEqual(reviewer_for([decision(solo, "abc", "operator")], solo, "abc"), "operator")
+
+    def test_rejects_nonfinal_unknown_disabled_and_unqualified_targets(self):
+        for version in ("", "v3.13.18", "3.13.18rc1", "3.13.18\n", "3.13.018"):
+            with self.subTest(version=version), self.assertRaisesRegex(ValueError, "exact final"):
+                request_record(self.build_context(PSUB_TARGET_VERSION=version), "build")
+        for version in ("3.11.18", "3.12.16", "3.13.19"):
+            with self.subTest(version=version), self.assertRaisesRegex(ValueError, "Unknown build target"):
+                request_record(self.build_context(PSUB_TARGET_VERSION=version), "build")
+        baseline = json.loads(TARGET_CATALOG.read_bytes())
+        with tempfile.TemporaryDirectory() as work, patch("approval.TARGET_CATALOG", Path(work) / "targets.json") as catalog:
+            for change, error in (({"enabled": False}, "disabled"),
+                                  ({"qualification": {}}, "no qualification"),
+                                  ({"manifestSha256": "0" * 64}, "manifest differs")):
+                target = {**baseline["3.13.18"], **change}
+                catalog.write_text(json.dumps({"3.13.18": target}), encoding="utf-8")
+                with self.subTest(change=change), self.assertRaisesRegex(ValueError, error):
+                    self.request()
+
+    def test_changed_catalog_cannot_reuse_a_build_approval(self):
+        approved = self.request()
+        baseline = json.loads(TARGET_CATALOG.read_bytes())
+        with tempfile.TemporaryDirectory() as work:
+            request = Path(work) / "build.json"
+            request.write_text(json.dumps(approved), encoding="utf-8")
+            checksum = digest(request)
+            history = [decision(approved, checksum)]
+            self.assertEqual(reviewer_for(history, approved, checksum), "reviewer")
+            self.assertEqual(verified_record(request, checksum, self.request()), approved)
+
+            catalog = Path(work) / "targets.json"
+            baseline["3.13.18"]["sentinel"]["diskGiB"]["reserve"]["work"] = 5
+            catalog.write_text(json.dumps(baseline), encoding="utf-8")
+            with patch("approval.TARGET_CATALOG", catalog):
+                current = self.request()
+            with self.assertRaisesRegex(ValueError, "immutable inputs"):
+                verified_record(request, checksum, current)
+            request.write_text(json.dumps(current), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "did not bind"):
+                reviewer_for(history, current, digest(request))
 
     def test_disk_floors_and_reserves_apply_per_volume(self):
         report = {"request": self.request(), "volumes": {"os": "C:", "work": "D:"}}

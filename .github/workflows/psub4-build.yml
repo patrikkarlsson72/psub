@@ -1,0 +1,130 @@
+name: PSUB4 build
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact final CPython version (for example 3.13.18)
+        type: string
+        required: true
+      approval:
+        description: Reviewer policy (Solo requires individual authorization)
+        type: choice
+        options:
+          - independent
+          - solo
+        default: independent
+
+permissions:
+  contents: read
+
+concurrency:
+  group: psub3-preflight
+  cancel-in-progress: false
+
+env:
+  PSUB_PROFILE: windows-sentinel
+  PSUB_MODE: ${{ inputs.approval }}
+  PSUB_SOLO_OPERATOR: ${{ vars.PSUB3_SOLO_OPERATOR }}
+  PSUB_TARGET_VERSION: ${{ inputs.version }}
+  PSUB_SENTINEL_ENABLED: ${{ vars.PSUB3_ENABLE_WINDOWS_SENTINEL }}
+  PSUB_RECIPIENT_FINGERPRINT: ${{ vars.PSUB3_RECIPIENT_FINGERPRINT }}
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  prepare-build:
+    if: github.repository == 'patrikkarlsson72/psub' && github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      runner: ${{ steps.request.outputs.runner }}
+      id: ${{ steps.upload.outputs.artifact-id }}
+      url: ${{ steps.upload.outputs.artifact-url }}
+      sha: ${{ steps.request.outputs.sha }}
+      environment: ${{ steps.request.outputs.environment }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Record build request
+        id: request
+        env:
+          PSUB_RECIPIENT_KEY: ${{ secrets.PSUB3_RECIPIENT_PUBLIC_KEY }}
+        run: python3 .github/psub/approval.py prepare build .psub3/build.json
+      - name: Store immutable build request
+        id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: psub4-build-request-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .psub3/build.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
+
+  build-windows:
+    needs: prepare-build
+    if: github.run_attempt == '1'
+    runs-on: ${{ needs.prepare-build.outputs.runner }}
+    timeout-minutes: 120
+    environment:
+      name: ${{ needs.prepare-build.outputs.environment }}
+      url: ${{ needs.prepare-build.outputs.url }}
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Retrieve approved build request by ID
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.prepare-build.outputs.id }}
+          path: .psub3
+          merge-multiple: true
+      - name: Verify build review and exact inputs
+        id: approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PSUB_REQUEST_SHA: ${{ needs.prepare-build.outputs.sha }}
+          PSUB_RECIPIENT_KEY: ${{ secrets.PSUB3_RECIPIENT_PUBLIC_KEY }}
+        run: python .github/psub/approval.py verify build .psub3/build.json
+      - name: Build the approved CPython target
+        id: preflight
+        env:
+          PSUB_RECIPIENT_KEY: ${{ secrets.PSUB3_RECIPIENT_PUBLIC_KEY }}
+        run: python .github/psub/sentinel.py .psub3/build.json .psub3/windows-build.zip.gpg
+      - name: Store encrypted Windows evidence if available
+        if: ${{ !cancelled() && steps.preflight.outputs.encrypted_evidence == 'true' }}
+        id: windows-evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: psub4-build-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .psub3/windows-build.zip.gpg
+          include-hidden-files: true
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: ${{ steps.preflight.outcome == 'success' && '30' || '14' }}
+      - name: Verify Windows evidence was uploaded
+        if: ${{ !cancelled() && steps.approval.outcome == 'success' && steps.windows-evidence.outputs.artifact-id == '' }}
+        shell: pwsh
+        run: |
+          $message = 'No encrypted Windows build evidence was uploaded. The build result and disk headroom cannot be verified.'
+          Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $message
+          Write-Host "::error::$message"
+          exit 1
+      - name: Measure free space after build evidence upload
+        if: steps.windows-evidence.outcome == 'success'
+        run: |
+          $reserve = (Get-Content -LiteralPath .psub3/build.json -Raw | ConvertFrom-Json).sentinel.diskGiB.reserve
+          $volumes = @{ os = $env:SystemDrive; work = [IO.Path]::GetPathRoot($env:RUNNER_TEMP).TrimEnd('\', ':') }
+          $failed = $false
+          foreach ($role in @('os', 'work')) {
+            $drive = Get-PSDrive -Name $volumes[$role].TrimEnd(':')
+            $free = [math]::Round($drive.Free / 1GB, 2)
+            Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "$role volume after upload had $free GiB free."
+            if ($drive.Free -lt ($reserve.$role * 1GB)) { $failed = $true }
+          }
+          if ($failed) { throw 'Post-upload disk reserve was breached.' }
