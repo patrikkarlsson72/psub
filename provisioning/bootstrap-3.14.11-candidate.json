@@ -1,0 +1,20 @@
+{
+  "status": "candidate",
+  "version": "3.14.11",
+  "architecture": "x64",
+  "buildMode": "standard",
+  "probeTarget": "3.13.18",
+  "pythonExeSha256": "fc50e7da042c5afdf66de615ddeb8aeea12bbfe098edd81b82340dbd9d8d0da6",
+  "pythonDllSha256": "b197419fe856549a3615d2040de386aca089b8c4a76905079dd2fed2bad528b4",
+  "installer": {
+    "file": "python-3.14.11-amd64.exe",
+    "uri": "https://www.python.org/ftp/python/3.14.11/python-3.14.11-amd64.exe",
+    "sha256": "6151191bc5710e215e92edd214056313415330105e563c8028b78054539dabae",
+    "publisher": "Python Software Foundation"
+  },
+  "hostedPackage": {
+    "file": "python.3.14.11.nupkg",
+    "uri": "https://api.nuget.org/v3-flatcontainer/python/3.14.11/python.3.14.11.nupkg",
+    "sha256": "8a4fa1ea5416120d30b6488ac4757cd0ccca3f132e3b7da22d696ccad30090ae"
+  }
+}
