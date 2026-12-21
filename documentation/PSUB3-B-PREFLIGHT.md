@@ -1,6 +1,6 @@
 # PSUB3-B — Preflight and workflow foundations
 
-The [PSUB3 plan](PSUB3-IMPLEMENTATION-PLAN.md) is the approval baseline. This change adds a manual workflow to the public PSUB repository and local synthetic tests. Repository settings, GitHub-hosted dispatches, runner measurements, and installer qualification are pending authorization. The workflow never invokes the CPython build engine. The Windows profile calls the existing provisioning script, including its small ARM64EC toolchain probe. [Provisioning instructions](../provisioning/README.md)
+The [PSUB3 plan](PSUB3-IMPLEMENTATION-PLAN.md) is the approval baseline. This change adds a manual workflow to the public PSUB repository and local synthetic tests. The approved hosted preflight is recorded below. PSUB3-C installer qualification requires separate authorization. The workflow never invokes the CPython build engine. The Windows profile calls the existing provisioning script, including its small ARM64EC toolchain probe. [Provisioning instructions](../provisioning/README.md)
 
 ## Local implementation approval
 
@@ -8,7 +8,7 @@ Themis independently reviewed `75bb391`. The review accepted the explicit solo o
 
 Themis identified one issue before Windows verification. The Linux preparation job and the Windows approval check both hash the manifest's checked-out bytes, so converting LF to CRLF could invalidate a legitimate approval. Commit `8bac93b` pins LF for the manifest without changing its contents. The regression test checks out the manifest with `core.autocrlf=true`, verifies that the approved digest still matches, and confirms that a subsequent byte change fails verification. All 10 local PSUB3-B tests passed after the fix. [Line-ending rule](../.gitattributes) · [Regression test](../tests/test_psub3_preflight.py)
 
-The local implementation is approved. Hosted verification remains pending, including native GitHub environment reviews, Windows runner capacity and provisioning, and encrypted evidence retrieval from a hosted run. The approval covers local workflow foundations. The pilot and any CPython compilation require separate authorization.
+The operator approved the local workflow foundations before authorizing the hosted pilots. CPython compilation requires separate authorization.
 
 ## Hosted synthetic solo pilot
 
@@ -26,9 +26,31 @@ The next retry passed recipient setup, uploaded an encrypted evidence bundle, an
 
 The module-path fix cleared the hash failure. All seven recorded artifact digests matched their pins, and the encrypted evidence decrypted locally. Provisioning then stopped at the CLI discovery-helper probe. The probe still expected the removed `Test-IsWindowsAppsPythonAlias` helper and omitted the native command runner that the current discovery helpers call. Provisioning now imports the current CLI discovery functions with their dependencies and reuses the shared bootstrap policy for alias rejection and interpreter identity. The probe still compares the chosen Visual Studio instance and SDK with the verified installation and retains the compiler, ARM64EC, and MSBuild checks. [Discovery-probe failure](https://github.com/patrikkarlsson72/psub/actions/runs/50774958709)
 
-The next retry verified seven pinned artifact digests and produced encrypted evidence that decrypted locally. Provisioning failed before CLI discovery because assigning `provisioning-discovery` to `$script:Stage` violated the provisioner's validated `Stage` parameter. Discovery now retains the selected `Toolchain` or `All` mode and uses `psub-discovery.log` to identify its output. The regression fixtures exercise both modes with the production discovery initialization and parameter block. The hosted retry is still pending. [Stage validation failure](https://github.com/patrikkarlsson72/psub/actions/runs/50776816551)
+The next retry verified seven pinned artifact digests and produced encrypted evidence that decrypted locally. Provisioning failed before CLI discovery because assigning `provisioning-discovery` to `$script:Stage` violated the provisioner's validated `Stage` parameter. Discovery now retains the selected `Toolchain` or `All` mode and uses `psub-discovery.log` to identify its output. The regression fixtures exercise both modes with the production discovery initialization and parameter block. [Stage validation failure](https://github.com/patrikkarlsson72/psub/actions/runs/50776816551)
 
-The Stage fix cleared discovery, including the ARM64EC smoke probe. The next failure was the machine-wide Python 3.14.10 installer. The decrypted `core_AllUsers` MSI log shows that launch conditions rejected a downgrade from the image's machine-wide Python 3.14.11. Hosted preflight now selects a signed, exact-version interpreter when available and otherwise uses CPython's SHA-256-pinned 3.14.10 x64 NuGet package in the job workspace. It keeps the existing bootstrap probes and records which source was used. Hosted confirmation remains pending. [Installer failure run](https://github.com/patrikkarlsson72/psub/actions/runs/50787266994)
+The Stage fix cleared discovery, including the ARM64EC smoke probe. The next failure was the machine-wide Python 3.14.10 installer. The decrypted `core_AllUsers` MSI log shows that launch conditions rejected a downgrade from the image's machine-wide Python 3.14.11. Hosted preflight now selects a signed, exact-version interpreter when available and otherwise uses CPython's SHA-256-pinned 3.14.10 x64 NuGet package in the job workspace. It keeps the existing bootstrap probes and records which source was used. [Installer failure run](https://github.com/patrikkarlsson72/psub/actions/runs/50787266994)
+
+## Approved Windows preflight
+
+The operator approved run `50788986774` on protected `main` at `5286d6e` using the bound `psub3-build-solo` request. The `windows-2022` image was `20261213.394.1`. Both provisioner passes exited 0, taking 170 seconds and 5 seconds respectively. The first installed Visual Studio Build Tools and reused Git. The second reused Visual Studio, Git, and the bootstrap. CLI discovery, `vcvars64`, SDK `10.0.26100.0`, MSVC `14.44.35207`, and the ARM64EC smoke probe passed. [Approved preflight run](https://github.com/patrikkarlsson72/psub/actions/runs/50788986774)
+
+The first pass extracted the official CPython 3.14.10 x64 NuGet package into the job work root. The second reused the same interpreter and reverified the cached package. Both passes recorded the same executable SHA-256 and passed the publisher and interpreter identity checks, venv creation, pip `26.2.2`, and HTTPS to python.org. All eight recorded package digests on each pass matched the manifest bound to the approved request. The encrypted evidence was downloaded by artifact ID `17433127257`, verified against GitHub's archive SHA-256, decrypted with the local recipient key, and matched to the approved request. Raw evidence stays private. [Bootstrap manifest](../provisioning/windows-build-tools.json) · [CPython NuGet package](https://www.nuget.org/packages/python/3.14.10)
+
+### PSUB3-C disk thresholds
+
+All values are in GiB. The first pass measured the largest drop on both volumes. After the repeat pass the runner had 72.89 GiB free on `C:` and 219.72 GiB free on `D:`.
+
+| Volume and role | Preflight start | Preflight minimum | PSUB3-C before provisioning | PSUB3-C before compilation | Reserve at projected peak |
+|---|---:|---:|---:|---:|---:|
+| `C:` OS and system temp | 76.86 | 72.88 | 10 | 5 | 2 |
+| `D:` checkout, runner temp, build workspace, provisioning cache and encrypted upload staging | 219.86 | 219.67 | 12 | 10 | 4 |
+
+- **OS volume.** Allow 5 GiB for provisioning, rounding up from the observed 3.98 GiB drop with room for variation. Before compilation, allow 2 GiB for system and temp activity and 1 GiB for sampling and runner variation, leaving the 2 GiB reserve.
+- **Build volume.** Allow 2 GiB before provisioning for checkout, provisioning, and variation. Before compilation, allow 3 GiB for build demand, rounded up from the larger PSUB2 sampled peak of 2.98 GiB. Add 2 GiB for encrypted staging and upload and 1 GiB for sampling uncertainty. Leave the 4 GiB reserve. [PSUB2-D measurements](PSUB2-D-RESULTS.md)
+
+These are proposed floors for the first sentinel build. Recheck actual volume mapping and available space on the allocated runner before provisioning and again before compilation. Keep the high-volume workspace, build temp, and artifact staging on the build volume. If paths land on a different volume or share one volume, recalculate the requirements for that layout before compiling. Stop before compilation if a floor is missed. Sample disk use through both PGO passes, packaging, encryption and upload. Review any reserve breach before qualifying the runner for further builds. The larger free-space values observed in this run were specific to that runner allocation.
+
+The operator approved PSUB3-B Windows preflight. The single PSUB3-C qualification build remains pending separate authorization. Windows preflight was disabled again after the approved run. No CPython compilation ran during PSUB3-B.
 
 ## Review the repository settings
 
@@ -50,6 +72,6 @@ After an authorized Windows preflight, download its encrypted bundle from the ru
 
 ## Local verification
 
-From the repository root, run `python3 -B -m unittest discover -s tests -p test_psub3_preflight.py -v` with Python 3.11 or newer and GnuPG. Run `actionlint` to verify the workflow definition. The local fixtures cover approval identity and request binding, stale attempts, artifact integrity, encrypted retrieval and disk sampling with a simulated provisioning child. Native GitHub gate behavior and actual Windows capacity remain pending the separately authorized pilot.
+From the repository root, run `python3 -B -m unittest discover -s tests -p test_psub3_preflight.py -v` with Python 3.11 or newer and GnuPG. Run `actionlint` to verify the workflow definition. The local fixtures cover approval identity and request binding, stale attempts, artifact integrity, encrypted retrieval and disk sampling with a simulated provisioning child. The approved run supplies native GitHub gate and provisioning measurements for PSUB3-B.
 
 Run `pwsh -NoProfile -File tests/psub3-provisioning-discovery.tests.ps1` for the targeted discovery fixtures. On Windows PowerShell 5.1, use `powershell.exe` in place of `pwsh`. The fixtures load actual CLI function definitions and use simulated Visual Studio, SDK, and interpreter inputs.
