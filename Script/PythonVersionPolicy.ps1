@@ -118,10 +118,18 @@ function Test-PsubVersionCompatibility {
         $Bootstrap.Number.Minor -in @(10, 12) -and $Bootstrap.Architecture -in @("x86", "x64")
     $reference = $Bootstrap.NativeWindows -and $Bootstrap.Final -and $Bootstrap.Architecture -eq "x64" -and
         $Bootstrap.Number -eq [version]"3.14.10"
+    if ($reference -and $TargetVersion -eq "3.13.18") {
+        return @{
+            IsValid = $true
+            Message = "$prefix with CPython $TargetVersion x64. Qualified standard Windows build pair."
+            Candidate = $Bootstrap
+            TargetVersion = $TargetVersion
+        }
+    }
     $message = if (-not ($legacy -or $reference)) {
         "$prefix is outside the bootstrap policy. Select Windows CPython 3.10, 3.12, or the approved 3.14.10 x64."
     } elseif ($TargetVersion -match '^3\.13(?:\.|$)') {
-        "CPython $TargetVersion requires the PSUB2 step 4 Windows qualification before it can be built with PSUB."
+        "CPython $TargetVersion requires a qualified Windows build pair. Use Python 3.14.10 x64 with standard CPython 3.13.18."
     } elseif ($TargetVersion -match '^3\.10\.' -and $Unattended) {
         "CPython $TargetVersion is legacy. Use the manual source-directory workflow."
     } elseif ($TargetVersion -and ($TargetVersion -notmatch '^3\.(?:10|11|12)\.\d+(?:(?:a|b|rc)\d+)?$' -or

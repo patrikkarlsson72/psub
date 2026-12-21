@@ -1,10 +1,10 @@
 # PSUB2 — Unattended builds and Python 3.13
 
-**Status** · Approved. PSUB2-A and PSUB2-B implementation are approved, and PSUB2-C passed architecture review. The Windows PowerShell 5.1 qualification for PSUB2-B/C is ready for review. [PSUB2-A results](PSUB2-A-RESULTS.md) · [PSUB2-B results](PSUB2-B-RESULTS.md) · [PSUB2-C results](PSUB2-C-RESULTS.md) · [Windows qualification](PSUB2-BC-WINDOWS-QUALIFICATION.md)
+**Status** · Plan approved. PSUB2-A, PSUB2-B and PSUB2-C are approved, including the PSUB2-B/C Windows PowerShell 5.1 qualification. PSUB2-D is implemented, qualified and ready for review. [PSUB2-A results](PSUB2-A-RESULTS.md) · [PSUB2-B results](PSUB2-B-RESULTS.md) · [PSUB2-C results](PSUB2-C-RESULTS.md) · [PSUB2-B/C Windows qualification](PSUB2-BC-WINDOWS-QUALIFICATION.md) · [PSUB2-D results](PSUB2-D-RESULTS.md)
 
 ## Baseline and scope
 
-Keep the existing PowerShell CLI and GUI, build stages, and working entry points. Use the approved Windows VM and Python.org Python `3.14.10` x64 bootstrap for qualification. PSUB1 built CPython 3.12.16 x64 with this bootstrap, VS 2022 Build Tools and SDK `10.0.26100.0`. The resulting unsigned bundle passed interactive, silent, offline and upgrade tests. Python 3.13.18 passed helper and documentation compatibility probes. Its complete Windows build and installer remain to be qualified. [Provisioning](PSUB1-B2-RESULTS.md) · [Reference build](PSUB1-C1-RESULTS.md) · [Installer validation](PSUB1-C2-RESULTS.md)
+Keep the existing PowerShell CLI and GUI, build stages, and working entry points. Use the approved Windows VM and Python.org Python `3.14.10` x64 bootstrap for qualification. PSUB1 built CPython 3.12.16 x64 with this bootstrap, VS 2022 Build Tools and SDK `10.0.26100.0`. The resulting unsigned bundle passed interactive, silent, offline and upgrade tests. The approved PSUB2-B/C rerun supplies the 3.12.16 preservation evidence for step 4. Python 3.13.18 passed the PSUB1 helper and documentation compatibility probes. [Provisioning](PSUB1-B2-RESULTS.md) · [PSUB1 reference build](PSUB1-C1-RESULTS.md) · [PSUB1 installer validation](PSUB1-C2-RESULTS.md) · [PSUB2-B/C qualification](PSUB2-BC-WINDOWS-QUALIFICATION.md)
 
 ## Implementation order
 

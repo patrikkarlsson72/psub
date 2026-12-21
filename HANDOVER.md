@@ -4,7 +4,7 @@
 
 PSUB0-A and PSUB0-B are complete on development branch `codex/psub-modernization`, based on reviewed main commit `41122ce2ce37478a8517015539cf121659e80a4f`. **PSUB1 is closed.** The baseline, provisioning, static artifact validation and PSUB1-C2 installer validation have been approved.
 
-The [PSUB2 implementation plan](documentation/PSUB2-IMPLEMENTATION-PLAN.md) is approved. [PSUB2-A](documentation/PSUB2-A-RESULTS.md) and [PSUB2-B implementation](documentation/PSUB2-B-RESULTS.md) are approved. [PSUB2-C](documentation/PSUB2-C-RESULTS.md) passed architecture review. The [PSUB2-B/C Windows qualification](documentation/PSUB2-BC-WINDOWS-QUALIFICATION.md) is ready for review and records the PowerShell 5.1 tests, live GUI checks and fresh unattended 3.12.16 x64 build with installer validation. Standard Python 3.13 remains behind step 4 qualification. Python 3.10 is legacy/EOL and outside mandatory qualification. [Python version status](https://devguide.python.org/versions/)
+The PSUB2 implementation plan and steps A through C are approved, including the Windows PowerShell 5.1 qualification and the unattended 3.12.16 x64 reference build. PSUB2-D is ready for review. The shared policy enables standard CPython 3.13.18 x64 with Python.org CPython 3.14.10 x64 following successful build and installer qualification. Python 3.10 is legacy/EOL and outside mandatory qualification. [PSUB2 plan](documentation/PSUB2-IMPLEMENTATION-PLAN.md) · [PSUB2-B/C qualification](documentation/PSUB2-BC-WINDOWS-QUALIFICATION.md) · [PSUB2-D results](documentation/PSUB2-D-RESULTS.md) · [Python version status](https://devguide.python.org/versions/)
 
 The [PSUB0 technical audit](documentation/PSUB0-TECHNICAL-AUDIT.md) is the baseline for review. It includes the audited checkout and commit, complete Windows build flow, prioritized findings, execution options, proposed regression tests, and decisions still needed. Enterprise deployment qualification and hosted-runner capacity measurements are pending.
 
@@ -19,8 +19,8 @@ The [PSUB1-C2 results](documentation/PSUB1-C2-RESULTS.md) record checksum verifi
 ## Architecture and review priorities
 
 - The existing PowerShell CLI drives CPython's Windows compiler and packaging steps. The PowerShell operator UI launches the same CLI. The public landing page has its own build and test path.
-- Review the PSUB2-B/C Windows results before authorizing standard 3.13 x64 qualification.
-- Use the PSUB1-C1 and PSUB2-B/C measurements when selecting a hosted runner.
+- Review the PSUB2-D Windows qualification, including the Visual C++ runtime requirement and the upgrade from Python.org CPython 3.13.17 x64. [PSUB2-D results](documentation/PSUB2-D-RESULTS.md)
+- Use the PSUB1-C1 and PSUB2 Windows qualification measurements when selecting a hosted runner.
 - The technical review needs the enterprise artifact and signing policy, upgrade and target Windows requirements, and approved egress and package sources. [Audit open questions](documentation/PSUB0-TECHNICAL-AUDIT.md#open-questions-and-blockers)
 
 Use the [release runbook](documentation/release_runbook.md), [secure build checklist](documentation/secure_build_checklist.md), and [PSUB release-ops skill](skills/psub-release-ops/SKILL.md) when planning authorized Windows qualification.
@@ -29,6 +29,6 @@ Use the [release runbook](documentation/release_runbook.md), [secure build check
 
 **Standalone MSI installer** — Assess a separately distributable MSI for enterprise deployment. Define the installable scope, version and upgrade identity, silent installation and removal behavior, signing, and dependencies on the existing CPython bundle or component MSIs. Schedule this after the release artifact contract is agreed. This item is pending scope and approval.
 
-**Bootstrap and target support** — Qualify standard Python 3.13 x64 in PSUB2 step 4. Qualify future bootstrap updates against each target's helpers, documentation, and end-to-end release build.
+**Bootstrap and target support** — Qualify future bootstrap updates against each target's helpers, documentation, and end-to-end release build. Free-threaded builds and additional architectures require separate qualification.
 
 **Release operator workflow** — Add a manually triggered GitHub Actions workflow. An authorized colleague should be able to initiate and retrieve a validated build independently, with no more than five minutes of active operator effort. Publish an English `RELEASE-OPERATOR-GUIDE.md`. Require separate approval to build and to release the validated artifacts.

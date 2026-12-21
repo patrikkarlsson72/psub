@@ -48,7 +48,14 @@ foreach ($case in @(
     @{ Bootstrap = $bootstrap312; Target = '3.12.17'; Archive = $true; Allowed = $true }
     @{ Bootstrap = $bootstrap310; Target = '3.10.22'; Archive = $false; Allowed = $true }
     @{ Bootstrap = $bootstrap310; Target = '3.10.22'; Archive = $true; Allowed = $false }
-    @{ Bootstrap = $reference; Target = '3.13.18'; Archive = $true; Allowed = $false }
+    @{ Bootstrap = $reference; Target = '3.13.18'; Archive = $true; Allowed = $true }
+    @{ Bootstrap = $reference; Target = '3.13.18'; Archive = $false; Allowed = $true }
+    @{ Bootstrap = $reference; Target = '3.13.17'; Archive = $true; Allowed = $false }
+    @{ Bootstrap = $reference; Target = '3.13.19'; Archive = $false; Allowed = $false }
+    @{ Bootstrap = $reference; Target = '3.13.18rc1'; Archive = $false; Allowed = $false }
+    @{ Bootstrap = $wrongPatch; Target = '3.13.18'; Archive = $true; Allowed = $false }
+    @{ Bootstrap = $wrongArch; Target = '3.13.18'; Archive = $true; Allowed = $false }
+    @{ Bootstrap = $bootstrap312; Target = '3.13.18'; Archive = $true; Allowed = $false }
     @{ Bootstrap = $bootstrap312; Target = '3.13.18'; Archive = $false; Allowed = $false }
     @{ Bootstrap = $wrongPatch; Target = '3.12.16'; Archive = $true; Allowed = $false }
     @{ Bootstrap = $wrongArch; Target = '3.12.16'; Archive = $true; Allowed = $false }
@@ -144,13 +151,13 @@ foreach ($name in 'Get-UiVersionDecision','Get-UiTargetVersion','Test-CPythonSou
 }
 
 if ($Python -and $Archive313 -and $env:OS -ne 'Windows_NT') {
-    # Exercise the real CLI through its version gate. No toolchain or build is started.
+    # Exercise the real CLI with a Windows identity for an unqualified bootstrap pair.
     $wrapper = Join-Path $root 'bootstrap-fixture'
     $realPython = (Resolve-Path -LiteralPath $Python).ProviderPath
     @"
 #!/bin/sh
 if [ "`$3" = "-c" ]; then
-    printf '%s\n' '{"implementation":"cpython","version":[3,14,10,"final",0],"platform":"win-amd64","bits":64}'
+    printf '%s\n' '{"implementation":"cpython","version":[3,12,10,"final",0],"platform":"win-amd64","bits":64}'
     exit 0
 fi
 exec "$realPython" "`$@"
@@ -163,16 +170,16 @@ exec "$realPython" "`$@"
         '-Unattended','-ArchivePath',$Archive313,'-ExpectedSha256',$sha,'-BootstrapPython',$wrapper,
         '-ReleaseRoot',(Join-Path $root 'out'),'-LogPath',$log)
     & $shell @arguments
-    Assert-Equal $LASTEXITCODE 1 'CLI denied 3.13'
+    Assert-Equal $LASTEXITCODE 1 'CLI denied the unqualified 3.13 pair'
     $receipt = Get-Content -LiteralPath "$log.result.json" -Raw | ConvertFrom-Json
     Assert-Equal $receipt.stage 'version-policy' 'CLI stopped before toolchain'
     if ($receipt.targetVersion -notmatch '^3\.13\.\d+$') { throw 'Expected a verified 3.13 archive.' }
-    Assert-Equal $receipt.bootstrapVersion 'Python 3.14.10' 'Independent bootstrap receipt'
+    Assert-Equal $receipt.bootstrapVersion 'Python 3.12.10' 'Independent bootstrap receipt'
     & {
         function Test-SourceArchivePath { @{ IsValid = $true } }
         function Test-ExpectedSha256Value { param($Value) @{ IsValid = $true; Normalized = $Value } }
         $gui = Get-UiVersionDecision -InputData @{ BootstrapPython = $wrapper; ArchivePath = $Archive313; ExpectedSha256 = $sha }
-        Assert-Equal $gui.IsValid $false 'GUI denied 3.13'
+        Assert-Equal $gui.IsValid $false 'GUI denied the unqualified 3.13 pair'
         Assert-Equal $gui.Message $receipt.message 'Archive GUI/CLI message'
         Assert-Equal $gui.TargetVersion $receipt.targetVersion 'Verified archive target agreement'
     }

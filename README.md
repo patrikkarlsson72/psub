@@ -30,7 +30,7 @@ Before starting a build, make sure the machine has:
 - Visual Studio 2022 with the required C++ toolchain components
 - Visual Studio 2019 only if you need the fallback path
 - Windows SDK `10.0.19041.0` or later (Windows 10 SDK or Windows 11 SDK)
-- A Windows CPython bootstrap allowed for the selected target. The 3.12.16 reference build uses Python.org 3.14.10 x64. [Bootstrap policy](documentation/setup_bootstrap_python.md)
+- A Windows CPython bootstrap allowed for the selected target. The 3.12.16 and 3.13.18 qualification builds use Python.org 3.14.10 x64. [Bootstrap policy](documentation/setup_bootstrap_python.md)
 - Git for Windows if you want repo operations and build metadata support
 - .NET Framework 3.5 for legacy WiX/MSI build flows such as Python 3.10
 
@@ -96,7 +96,7 @@ This collects build metadata, `pip freeze`, SHA256 checksums for the release art
 ## Target versions
 
 - Python 3.11 and 3.12 use the existing Windows x64 build paths.
-- Standard Python 3.13 x64 qualification is scheduled for PSUB2 step 4.
+- Standard CPython 3.13.18 x64 is qualified for unattended archive and manual source-directory builds with Python.org CPython 3.14.10 x64. [Visual C++ runtime prerequisite](documentation/release_runbook.md#preflight-checks) · [Qualification results](documentation/PSUB2-D-RESULTS.md)
 - Python 3.10 is legacy/EOL. The manual source-directory workflow remains available and 3.10 is outside mandatory qualification. [Python version status](https://devguide.python.org/versions/)
 
 ## License

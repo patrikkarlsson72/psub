@@ -4,7 +4,7 @@ This runbook captures the repeatable workflow for building CPython security rele
 
 ## Scope
 
-The unattended build policy allows final CPython 3.11 and 3.12 targets with an approved bootstrap pair. The reference pair is Python.org 3.14.10 x64 with target 3.12.16 x64. The archive validator can inspect 3.13 archives. The build remains gated until PSUB2 step 4 qualification. [Bootstrap policy](setup_bootstrap_python.md) Python 3.10 reached end-of-life and is available through the legacy manual source-directory workflow. It is excluded from mandatory qualification. [Python version status](https://devguide.python.org/versions/) · [PSUB2 plan](PSUB2-IMPLEMENTATION-PLAN.md)
+The unattended build policy allows final CPython 3.11 and 3.12 targets with an approved bootstrap pair. It also allows standard CPython 3.13.18 x64 with Python.org CPython 3.14.10 x64. Both the 3.12.16 x64 reference and the 3.13.18 x64 qualification used this bootstrap. Python 3.10 is end-of-life and remains available through the legacy manual source-directory workflow outside mandatory qualification. [Bootstrap policy](setup_bootstrap_python.md) · [PSUB2-D results](PSUB2-D-RESULTS.md) · [Python version status](https://devguide.python.org/versions/)
 
 ## Unattended Windows PowerShell 5.1 build
 
@@ -66,6 +66,8 @@ The manual workflow uses the supplied tree and its venv. The target comes from `
 - Windows SDK available (10.0.19041.0 or later; Windows 10 SDK or Windows 11 SDK)
 - Record the actual SDK version used if PSUB falls forward to a newer installed version
 
+The standard 3.13.18 x64 build requires the app-local `vcruntime140.dll` and `vcruntime140_1.dll` at file version `14.51.36247.0` or later. PSUB checks the build input and the versions packaged in `exe.msi`. If Visual Studio supplies an older runtime, set the process environment variable `VCRedistDir` to an official Visual Studio redistributable root containing both DLLs under one `x64\Microsoft.VC*.CRT` directory. Set it in the shell that starts the CLI or GUI. [Visual C++ redistributable files](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files) · [PSUB2-D results](PSUB2-D-RESULTS.md)
+
 If the source tree comes from an extracted `python.org` archive rather than a Git checkout, Git-related warnings from CPython build steps can be expected and are not automatically build failures.
 
 ## Known issues and fixes
@@ -89,11 +91,11 @@ If the source tree comes from an extracted `python.org` archive rather than a Gi
 ### 4) Documentation packaging differs between 3.10 and 3.11+
 
 - Python `3.10.x` MSI packaging expects compiled HTML Help output (`Doc\build\htmlhelp\python*.chm`).
-- Python `3.11.x` and `3.12.x` MSI packaging expects HTML documentation under `Doc\build\html\`.
+- MSI packaging for CPython `3.11.x`, `3.12.x` and `3.13.18` expects HTML documentation under `Doc\build\html\`.
 - PSUB now chooses the correct documentation build mode automatically before running `buildrelease.bat --skip-doc`.
 - If you need to reproduce manually:
 - For `3.10.x`, run `Doc\make.bat htmlhelp` after `Tools\msi\get_externals.bat`.
-- For `3.11.x` and `3.12.x`, run `Doc\make.bat html` after `Tools\msi\get_externals.bat`.
+- For `3.11.x`, `3.12.x` and `3.13.18`, run `Doc\make.bat html` after `Tools\msi\get_externals.bat`.
 
 ### 5) `pkg_resources` / older Sphinx compatibility in doc venv
 

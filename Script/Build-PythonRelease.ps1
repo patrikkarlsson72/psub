@@ -580,11 +580,14 @@ function Test-WindowsInstallerMetadata {
         $bundle.VersionInfo.FileVersion -ne $installerVersion) {
         throw "Unexpected bundle version: '$($bundle.FullName)'."
     }
+    if ($TargetVersion -eq '3.13.18' -and -not (Test-Path -LiteralPath (Join-Path $StageDir 'exe.msi') -PathType Leaf)) {
+        throw 'Missing exe.msi for the CPython 3.13.18 installer runtime check.'
+    }
 
     $installer = New-Object -ComObject WindowsInstaller.Installer
     try {
         foreach ($file in (Get-ChildItem -LiteralPath $StageDir -File -Filter "*.msi")) {
-            $database = $view = $record = $summary = $null
+            $database = $view = $record = $summary = $runtimeView = $runtimeRecord = $null
             try {
                 $database = $installer.OpenDatabase($file.FullName, 0)
                 $view = $database.OpenView("SELECT ``Value`` FROM ``Property`` WHERE ``Property`` = 'ProductVersion'")
@@ -597,9 +600,27 @@ function Test-WindowsInstallerMetadata {
                 if ($productVersion -ne $installerVersion -or $template -notmatch '^x64;') {
                     throw "Unexpected MSI product version or architecture: '$($file.FullName)'."
                 }
+                if ($TargetVersion -eq '3.13.18' -and $file.Name -eq 'exe.msi') {
+                    $runtimeView = $database.OpenView("SELECT ``File``, ``Version`` FROM ``File`` WHERE ``File`` = 'vcruntime140.dll' OR ``File`` = 'vcruntime140_1.dll'")
+                    $null = $runtimeView.Execute()
+                    $versions = @{}
+                    while ($runtimeRecord = $runtimeView.Fetch()) {
+                        try {
+                            $versions[$runtimeRecord.StringData(1)] = $runtimeRecord.StringData(2)
+                        } finally {
+                            $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($runtimeRecord)
+                        }
+                    }
+                    $null = $runtimeView.Close()
+                    foreach ($name in 'vcruntime140.dll', 'vcruntime140_1.dll') {
+                        if (-not $versions[$name] -or [version]$versions[$name] -lt [version]'14.51.36247.0') {
+                            throw "The CPython 3.13.18 installer must include $name version 14.51.36247.0 or later for upgrades from 3.13.17."
+                        }
+                    }
+                }
             } finally {
                 # Windows Installer keeps the database file open until its COM objects are released.
-                foreach ($object in $summary, $record, $view, $database) {
+                foreach ($object in $runtimeView, $summary, $record, $view, $database) {
                     if ($null -ne $object) {
                         $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($object)
                     }
@@ -753,6 +774,29 @@ try {
     }
 
     Import-VisualStudioEnvironment -Install $visualStudioInstall
+
+    if ($targetVersion -eq '3.13.18') {
+        $redist = if ($env:VCRedistDir) { $env:VCRedistDir } else { $env:VCToolsRedistDir }
+        $runtimeDirectory = if ($redist) {
+            Get-ChildItem -Path (Join-Path $redist 'x64\Microsoft.VC*.CRT') -Directory -ErrorAction SilentlyContinue
+        }
+        if (@($runtimeDirectory).Count -ne 1 -or -not $runtimeDirectory) {
+            throw 'CPython 3.13.18 requires an x64 Visual C++ redistributable directory. Set VCRedistDir to the Visual Studio redist root if needed.'
+        }
+        foreach ($name in 'vcruntime140.dll', 'vcruntime140_1.dll') {
+            $dll = Get-Item -LiteralPath (Join-Path $runtimeDirectory.FullName $name) -ErrorAction SilentlyContinue
+            $version = if ($dll) {
+                $info = $dll.VersionInfo
+                [version]::new($info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart, $info.FilePrivatePart)
+            }
+            if (-not $version -or $version -lt [version]'14.51.36247.0') {
+                throw "CPython 3.13.18 requires $name version 14.51.36247.0 or later. Set VCRedistDir to a compatible Visual Studio redist root."
+            }
+            Write-Info "VC runtime: $name $version"
+        }
+        $isolatedEnvironment['VCRedistDir'] = $env:VCRedistDir
+        $env:VCRedistDir = (Get-Item -LiteralPath $redist).FullName.TrimEnd('\') + '\'
+    }
 
     if ($Unattended) {
         $temporaryDirectory = Join-Path $workspace "temp"
@@ -922,6 +966,11 @@ try {
         $errorMsg = "Expected output directory not found: '$OutDir'"
         Write-Err $errorMsg
         throw $errorMsg
+    }
+
+    if (-not $Unattended -and $targetVersion -eq '3.13.18') {
+        Set-BuildStage "artifact-validation" "Checking the Windows installer and bundled VC runtime..."
+        Test-WindowsInstallerMetadata -StageDir $OutDir -TargetVersion $targetVersion
     }
 
     if ($Unattended) {
