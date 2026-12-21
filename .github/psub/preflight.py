@@ -1,4 +1,4 @@
-"""Measure and provision a hosted Windows runner without entering the CPython build."""
+"""Measure and provision a hosted Windows runner. Preflight alone runs no CPython build."""
 
 from contextlib import contextmanager
 import json
@@ -33,22 +33,26 @@ def sample_disk(volumes):
     return {drive: shutil.disk_usage(drive).free for drive in volumes}
 
 
-def provision(work, logs, volumes, report, pass_number):
-    before = set(work.glob("runs/*/evidence.json"))
-    script = Path("provisioning/Provision-WindowsBuildEnvironment.ps1").resolve(strict=True)
+def windows_command(script):
     powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    return [str(powershell), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned",
+            "-File", str(script.resolve(strict=True))]
+
+
+def windows_environment():
     # Python inherits the workflow's PowerShell 7 module paths. Let Windows
     # PowerShell build its own defaults so it loads the 5.1 utility module.
-    child_env = {name: value for name, value in os.environ.items() if name.casefold() != "psmodulepath"}
+    return {name: value for name, value in os.environ.items()
+            if name.casefold() not in ("psmodulepath", "psub_recipient_key")}
+
+
+def measured_command(command, env, log_path, volumes, sample_memory=None):
     initial = sample_disk(volumes)
     minimum = initial.copy()
+    available_memory = sample_memory() if sample_memory else None
 
-    with (logs / f"provision-{pass_number}.log").open("xb") as log:
-        process = subprocess.Popen(
-            [str(powershell), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned",
-             "-File", str(script), "-Stage", "All", "-WorkRoot", str(work), "-HostedBootstrap"],
-            env=child_env, stdout=log, stderr=subprocess.STDOUT,
-        )
+    with log_path.open("xb") as log:
+        process = subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT)
         while True:
             try:
                 code = process.wait(timeout=2)
@@ -56,10 +60,24 @@ def provision(work, logs, volumes, report, pass_number):
                 code = None
             current = sample_disk(volumes)
             minimum = {drive: min(minimum[drive], current[drive]) for drive in volumes}
+            if sample_memory:
+                available_memory = min(available_memory, sample_memory())
             if code is not None:
                 break
 
-    report["passes"].append({"exitCode": code, "initial": initial, "minimum": minimum, "after": current})
+    result = {"exitCode": code, "initial": initial, "minimum": minimum, "after": current}
+    if available_memory is not None:
+        result["minimumAvailableMemoryBytes"] = available_memory
+    return result
+
+
+def provision(work, logs, volumes, report, pass_number):
+    before = set(work.glob("runs/*/evidence.json"))
+    command = windows_command(Path("provisioning/Provision-WindowsBuildEnvironment.ps1"))
+    result = measured_command(command + ["-Stage", "All", "-WorkRoot", str(work), "-HostedBootstrap"],
+                              windows_environment(), logs / f"provision-{pass_number}.log", volumes)
+    report["passes"].append(result)
+    code = result["exitCode"]
     if code == 3010:
         raise PreflightError("restart required, exit 3010")
     if code != 0:
@@ -74,8 +92,8 @@ def provision(work, logs, volumes, report, pass_number):
     return result
 
 
-def gather(root, report):
-    bundle = root / "preflight.zip"
+def gather(root, report, candidate=None):
+    bundle = root / "qualification.zip" if report.get("request", {}).get("profile") == "windows-sentinel" else root / "preflight.zip"
     with ZipFile(bundle, "x", compression=ZIP_DEFLATED) as archive:
         archive.writestr("disk-and-image.json", json.dumps(report, indent=2))
         for path in sorted((root / "logs").glob("*.log")):
@@ -84,10 +102,23 @@ def gather(root, report):
             for path in sorted(run.iterdir()):
                 if path.is_file() and (path.name == "evidence.json" or path.suffix == ".log"):
                     archive.write(path, f"provisioning/{run.name}/{path.name}")
+        if candidate:
+            release_zip, evidence = candidate
+            archive.write(release_zip, f"candidate/{release_zip.name}", compress_type=0)
+            for path in sorted(evidence.iterdir()):
+                archive.write(path, f"build-evidence/{path.name}")
     return bundle
 
 
-def run_workspace(request, destination, root, report, volumes):
+def check_disk(sample, report, phase):
+    roles = report["volumes"]
+    limits = report["request"]["sentinel"]["diskGiB"][phase]
+    for role, gib in limits.items():
+        if sample[roles[role]] < gib * 2**30:
+            raise PreflightError(f"{role} volume below {gib} GiB at {phase}")
+
+
+def run_workspace(request, destination, root, report, volumes, build_candidate=None):
     with stage("recipient workspace"):
         home = root / "gpg"
         home.mkdir()
@@ -99,14 +130,21 @@ def run_workspace(request, destination, root, report, volumes):
         probe = root / "probe.txt"
         probe.write_text("PSUB preflight encryption probe", encoding="ascii")
         seal(home, fingerprint, probe, root / "probe.gpg")
+    candidate = None
     try:
         with stage("disk baseline"):
             report["baseline"] = sample_disk(volumes)
+            if build_candidate:
+                check_disk(report["baseline"], report, "beforeProvisioning")
         with stage("provisioning pass 1"):
             logs = root / "logs"
             logs.mkdir()
             result = provision(root / "work", logs, volumes, report, 1)
-        if any(action["action"] != "already-compliant" for action in result["actions"]):
+        if build_candidate:
+            with stage("provisioning disk reserve"):
+                check_disk(report["passes"][0]["minimum"], report, "reserve")
+            candidate = build_candidate(request, root, report, volumes, result)
+        elif any(action["action"] != "already-compliant" for action in result["actions"]):
             with stage("provisioning repeat"):
                 repeated = provision(root / "work", logs, volumes, report, 2)
                 if any(action["action"] != "already-compliant" for action in repeated["actions"]):
@@ -119,16 +157,21 @@ def run_workspace(request, destination, root, report, volumes):
         raise
     finally:
         with stage("evidence packaging"):
-            bundle = gather(root, report)
+            bundle = gather(root, report, candidate) if candidate else gather(root, report)
+            if candidate:
+                check_disk(sample_disk(volumes), report, "reserve")
         with stage("evidence encryption"):
             seal(home, fingerprint, bundle, destination)
+            if candidate:
+                check_disk(sample_disk(volumes), report, "reserve")
             output("encrypted_evidence", "true")
 
 
-def preflight(request, destination):
+def preflight(request, destination, build_candidate=None):
     with stage("runner setup"):
-        if os.name != "nt" or request["profile"] != "windows-preflight":
-            raise PreflightError("Windows preflight profile required")
+        expected_profile = "windows-sentinel" if build_candidate else "windows-preflight"
+        if os.name != "nt" or request["profile"] != expected_profile:
+            raise PreflightError("matching Windows profile required")
         runner_temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
         paths = {
             "os": Path(os.environ["SystemRoot"]),
@@ -150,7 +193,13 @@ def preflight(request, destination):
         workspace = tempfile.TemporaryDirectory(prefix="p3-", dir=runner_temp)
     # GitHub provides a writable temp directory. The drive root has different ACLs.
     with workspace as work:
-        run_workspace(request, destination, Path(work), report, volumes)
+        if build_candidate:
+            roles = report["volumes"]
+            if roles["os"] == roles["work"] or any(roles[name] != roles["work"] for name in ("checkout", "upload")):
+                raise PreflightError("sentinel requires distinct OS and build volumes with checkout and upload on the build volume")
+            run_workspace(request, destination, Path(work), report, volumes, build_candidate)
+        else:
+            run_workspace(request, destination, Path(work), report, volumes)
 
 
 if __name__ == "__main__":
