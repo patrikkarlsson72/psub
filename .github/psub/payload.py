@@ -16,6 +16,10 @@ class GpgError(ValueError):
     """Public diagnostic from fixed text and numeric subprocess status only."""
 
 
+class SyntheticError(ValueError):
+    """Public diagnostic naming the failed synthetic operation."""
+
+
 def gpg(home, *args, data=None, operation="operation"):
     executable = shutil.which("gpg")
     if os.name == "nt" and os.environ.get("ProgramFiles"):
@@ -106,31 +110,46 @@ def validate_fixture(directory, request):
 
 
 def synthetic(request, workspace):
-    candidate = workspace / "candidate"
-    release_zip = create_fixture(request, candidate)
-    output("zip_sha", digest(release_zip))
-    with tempfile.TemporaryDirectory() as work:
-        temporary = Path(work)
-        home = temporary / "gpg"
-        home.mkdir(mode=0o700)
-        gpg(home, "--pinentry-mode", "loopback", "--passphrase", "",
-            "--quick-generate-key", "PSUB synthetic fixture", "rsa2048", "encr", "1d")
-        recipient, = primary_fingerprints(gpg(home, "--with-colons", "--list-keys"))
-        sender = temporary / "sender"
-        sender.mkdir(mode=0o700)
-        key = gpg(home, "--armor", "--export", recipient).decode()
-        import_recipient(sender, key, recipient)
-        plaintext = temporary / "qualification.zip"
-        with ZipFile(plaintext, "w") as archive:
-            archive.write(release_zip, release_zip.name)
-            archive.write(candidate / "receipt.json", "receipt.json")
-            archive.writestr("diagnostic.txt", "Synthetic private diagnostic marker.\n")
-        encrypted = candidate / "qualification.zip.gpg"
-        seal(sender, recipient, plaintext, encrypted)
-        recovered = temporary / "recovered.zip"
-        gpg(home, "--output", recovered, "--decrypt", encrypted)
-        require(digest(recovered) == digest(plaintext), "Encrypted fixture round trip differs.")
-        output("cipher_sha", digest(encrypted))
+    operation = "fixture creation"
+    try:
+        candidate = workspace / "candidate"
+        release_zip = create_fixture(request, candidate)
+        output("zip_sha", digest(release_zip))
+        operation = "temporary workspace setup"
+        with tempfile.TemporaryDirectory() as work:
+            temporary = Path(work)
+            home = temporary / "gpg"
+            home.mkdir(mode=0o700)
+            sender = temporary / "sender"
+            sender.mkdir(mode=0o700)
+            operation = "recipient key generation"
+            gpg(home, "--pinentry-mode", "loopback", "--passphrase", "",
+                "--quick-generate-key", "PSUB synthetic fixture", "rsa2048", "encr", "1d")
+            operation = "recipient fingerprint lookup"
+            recipient, = primary_fingerprints(gpg(home, "--with-colons", "--list-keys"))
+            operation = "public key export"
+            key = gpg(home, "--armor", "--export", recipient).decode()
+            operation = "sender public key import"
+            import_recipient(sender, key, recipient)
+            operation = "qualification archive creation"
+            plaintext = temporary / "qualification.zip"
+            with ZipFile(plaintext, "w") as archive:
+                archive.write(release_zip, release_zip.name)
+                archive.write(candidate / "receipt.json", "receipt.json")
+                archive.writestr("diagnostic.txt", "Synthetic private diagnostic marker.\n")
+            operation = "fixture encryption"
+            encrypted = candidate / "qualification.zip.gpg"
+            seal(sender, recipient, plaintext, encrypted)
+            operation = "fixture decryption"
+            recovered = temporary / "recovered.zip"
+            gpg(home, "--output", recovered, "--decrypt", encrypted)
+            operation = "round-trip digest verification"
+            require(digest(recovered) == digest(plaintext), "Encrypted fixture round trip differs.")
+            operation = "ciphertext digest recording"
+            output("cipher_sha", digest(encrypted))
+            operation = "temporary workspace cleanup"
+    except (ValueError, KeyError, IndexError, OSError):
+        raise SyntheticError(f"PSUB synthetic evidence failed during {operation}.") from None
 
 
 def promote(request, workspace):
@@ -150,5 +169,7 @@ if __name__ == "__main__":
         operation, filename, workspace = sys.argv[1:]
         request = json.loads(Path(filename).read_text(encoding="utf-8"))
         {"synthetic": synthetic, "promote": promote}[operation](request, Path(workspace))
+    except SyntheticError as exc:
+        sys.exit(str(exc))
     except (ValueError, KeyError, OSError):
         sys.exit("PSUB synthetic artifact validation failed.")

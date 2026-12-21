@@ -15,7 +15,7 @@ from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".github" / "psub"))
 from approval import approval_comment, digest, request_record, reviewer_for, verified_record
-from payload import GpgError, gpg, import_recipient, primary_fingerprints, promote, seal, synthetic
+from payload import GpgError, SyntheticError, gpg, import_recipient, primary_fingerprints, promote, seal, synthetic
 from preflight import gather, preflight, provision, run_workspace
 
 
@@ -101,6 +101,23 @@ class ApprovalTests(unittest.TestCase):
             with self.subTest(login=login), self.assertRaisesRegex(ValueError, "Independent"):
                 reviewer_for([decision(record, "abc", login)], record, "abc")
 
+    def test_approval_allows_only_outer_ascii_whitespace(self):
+        checksum = "a" * 64
+        for gate in ("build", "release"):
+            record = request_record(context(), gate)
+            exact = approval_comment(record, checksum)
+            for comment in (exact + "  ", "\t " + exact + "\r\n"):
+                with self.subTest(gate=gate, comment=comment):
+                    self.assertEqual(reviewer_for([decision(record, checksum, comment=comment)],
+                                                  record, checksum), "reviewer")
+            for comment in (
+                exact.replace("approve ", "approve  "), exact.replace("approve ", "approve\t"),
+                exact.replace("-1-", "-2-"), exact[:-1] + "b", exact + "\nextra",
+                "`" + exact + "`", exact + "\u00a0", None,
+            ):
+                with self.subTest(gate=gate, comment=comment), self.assertRaisesRegex(ValueError, "bind"):
+                    reviewer_for([decision(record, checksum, comment=comment)], record, checksum)
+
     def test_missing_wrong_rejected_and_ambiguous_reviews(self):
         record = request_record(context(), "build")
         self.assertIsNone(reviewer_for([], record, "abc"))
@@ -176,6 +193,54 @@ class ApprovalTests(unittest.TestCase):
 
 
 class ArtifactTests(unittest.TestCase):
+    def test_synthetic_gpg_failures_report_fixed_operations(self):
+        fingerprint = "A" * 40
+        responses = {
+            "--quick-generate-key": b"",
+            "--list-keys": f"pub\nfpr:::::::::{fingerprint}:\n".encode(),
+            "--export": b"synthetic public key",
+            "--decrypt": b"",
+        }
+        cases = {
+            "--quick-generate-key": "recipient key generation",
+            "--list-keys": "recipient fingerprint lookup",
+            "--export": "public key export",
+            "import_recipient": "sender public key import",
+            "seal": "fixture encryption",
+            "--decrypt": "fixture decryption",
+            "digest": "round-trip digest verification",
+        }
+        for failed, operation in cases.items():
+            def fake_gpg(_home, *args):
+                command = next(flag for flag in responses if flag in args)
+                if command == failed:
+                    raise GpgError("private output and key material")
+                if command == "--decrypt":
+                    args[1].write_bytes(b"fixture with a different digest")
+                return responses[command]
+
+            with self.subTest(operation=operation), tempfile.TemporaryDirectory() as work, \
+                 patch("payload.gpg", side_effect=fake_gpg), patch("payload.output"), \
+                 patch("payload.import_recipient") as importer, patch("payload.seal") as encrypt, \
+                 self.assertRaises(SyntheticError) as raised:
+                for name, substitute in (("import_recipient", importer), ("seal", encrypt)):
+                    if failed == name:
+                        substitute.side_effect = OSError("private output and filesystem path")
+                synthetic({"id": "test-1-build"}, Path(work))
+            self.assertEqual(str(raised.exception), f"PSUB synthetic evidence failed during {operation}.")
+
+    def test_synthetic_cli_reports_failed_stage_without_raw_error(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / "candidate").mkdir()
+            request = root / "build.json"
+            request.write_text('{"id":"test-1-build"}', encoding="utf-8")
+            script = Path(__file__).resolve().parents[1] / ".github/psub/payload.py"
+            result = run([sys.executable, "-B", str(script), "synthetic", str(request), str(root)],
+                         capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stderr, "PSUB synthetic evidence failed during fixture creation.\n")
+
     def test_gpg_uses_keyring_working_directory_and_portable_file_paths(self):
         home = PureWindowsPath(r"D:\runner temp\gpg")
         source = PureWindowsPath(r"D:\runner temp\evidence.zip")
