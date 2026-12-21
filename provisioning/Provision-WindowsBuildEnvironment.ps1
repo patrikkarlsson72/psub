@@ -16,6 +16,7 @@ $scriptDirectory = Join-Path (Split-Path -Parent $PSScriptRoot) 'Script'
 . (Join-Path $scriptDirectory 'PythonVersionPolicy.ps1')
 . (Join-Path $PSScriptRoot 'PsubProvisioningDiscovery.ps1')
 . (Join-Path $PSScriptRoot 'PsubHostedBootstrap.ps1')
+. (Join-Path $PSScriptRoot 'PsubCompatibilityProbes.ps1')
 $manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'windows-build-tools.json') -Raw | ConvertFrom-Json
 if ($TestCompatibility -and $Stage -ne 'All') {
     throw '-TestCompatibility requires the All stage.'
@@ -108,15 +109,6 @@ function Test-GitVersion {
     throw "Existing Git version differs from the pin: $version. Review it before changing the installation."
 }
 
-function Invoke-CompatibilityProbe($Name, $Executable, [string[]]$Arguments, $Directory) {
-    $output = Join-Path $Directory "$Name.log"
-    # Native tools may write progress and warnings to stderr on Windows PowerShell.
-    $ErrorActionPreference = 'Continue'
-    & $Executable @Arguments > $output 2>&1
-    $code = $LASTEXITCODE
-    return [ordered]@{ exitCode = $code; log = "$Name.log" }
-}
-
 function Test-ReleaseCompatibility($Python, $Tar) {
     $results = New-Object 'System.Collections.Generic.List[object]'
     $evidence.compatibility = $results
@@ -129,34 +121,7 @@ function Test-ReleaseCompatibility($Python, $Tar) {
         $results.Add($result)
         try {
             $archive = Get-VerifiedArtifact $release
-            $result.probes.extract = Invoke-CompatibilityProbe 'extract' $Tar @('-xf', $archive, '-C', $testRoot) $folder
-            if ($result.probes.extract.exitCode -ne 0) { throw 'Source extraction failed.' }
-            $source = Join-Path $testRoot "Python-$version"
-            $result.probes.externalsHelper = Invoke-CompatibilityProbe 'externals-helper' $Python @(
-                '-B', (Join-Path $source 'PCbuild\get_external.py'), '--help') $folder
-            $result.probes.layoutHelper = Invoke-CompatibilityProbe 'layout-helper' $Python @(
-                '-B', (Join-Path $source 'PC\layout\main.py'), '--help') $folder
-
-            $venv = Join-Path $testRoot 'doc-venv'
-            $result.probes.venv = Invoke-CompatibilityProbe 'venv' $Python @('-B', '-I', '-m', 'venv', $venv) $folder
-            if ($result.probes.venv.exitCode -ne 0) { throw 'Documentation venv creation failed.' }
-            $docPython = Join-Path $venv 'Scripts\python.exe'
-            $requirements = Join-Path $source 'Doc\requirements.txt'
-            $result.probes.requirements = Invoke-CompatibilityProbe 'requirements' $docPython @(
-                '-I', '-m', 'pip', '--disable-pip-version-check', '--no-cache-dir', 'install', '-r', $requirements) $folder
-            if ($result.probes.requirements.exitCode -ne 0) { throw 'Documentation requirements installation failed.' }
-            $result.probes.compatSetuptools = Invoke-CompatibilityProbe 'setuptools' $docPython @(
-                '-I', '-m', 'pip', '--disable-pip-version-check', '--no-cache-dir', 'install', 'setuptools<81') $folder
-            $result.probes.pkgResources = Invoke-CompatibilityProbe 'pkg-resources' $docPython @(
-                '-I', '-c', 'import pkg_resources') $folder
-            $result.probes.pipCheck = Invoke-CompatibilityProbe 'pip-check' $docPython @('-I', '-m', 'pip', 'check') $folder
-            $result.probes.freeze = Invoke-CompatibilityProbe 'pip-freeze' $docPython @('-I', '-m', 'pip', 'freeze') $folder
-            $result.probes.sphinxVersion = Invoke-CompatibilityProbe 'sphinx-version' $docPython @('-I', '-m', 'sphinx', '--version') $folder
-            $result.probes.documentation = Invoke-CompatibilityProbe 'documentation' $docPython @(
-                '-I', '-m', 'sphinx', '-b', 'dummy', '-j', '2', (Join-Path $source 'Doc'), (Join-Path $testRoot 'docs')) $folder
-            if (@($result.probes.Values | Where-Object { $_.exitCode -ne 0 }).Count -gt 0) {
-                throw 'One or more compatibility probes failed.'
-            }
+            Invoke-PsubReleaseCompatibility $Python $Tar $archive $testRoot $folder $result
             $result.status = 'passed'
         } catch {
             $result.error = $_.Exception.Message

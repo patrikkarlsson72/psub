@@ -1,2 +1,3 @@
 /provisioning/windows-build-tools.json text eol=lf
+/provisioning/bootstrap-3.14.11-candidate.json text eol=lf
 /.github/psub/build-targets.json text eol=lf
