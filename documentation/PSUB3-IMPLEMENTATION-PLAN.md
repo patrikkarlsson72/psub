@@ -1,6 +1,6 @@
 # PSUB3-A — Hosted Windows release implementation plan
 
-Status: public-repository revision for review. Planning base: `main` at `fe8b61f840da96aecb16f957fdbad6ea48c535be`. The branch deliverable is this plan. Workflow setup and Windows qualification require later authorization. Private commercial artifact distribution is scoped to PSUB4.
+PSUB3 is closed with documented limitations. The public-repository plan was based on `main` at `fe8b61f840da96aecb16f957fdbad6ea48c535be`. The [closeout](#psub3-closeout) records the approved qualification and the work carried into PSUB4.
 
 ## Baseline and scope
 
@@ -73,6 +73,8 @@ Define a separately approved customer artifact contract covering supported Windo
 
 Design signing and timestamping as a separately authorized operation with controlled keys. Treat signed payloads as new bytes requiring validation, recorded provenance and their own release digest. Keep raw build evidence private and give customers access to approved installers, checksums, release notes and the agreed provenance and component inventory. Plan customer entitlements, delivery and revocation, vulnerability notifications, and incident ownership before choosing distribution infrastructure.
 
-## PSUB3-A review
+## PSUB3 closeout
 
-The operator approved PSUB3-B Windows preflight. Review the recorded disk thresholds and reserve, the proposed timeout, and the existing one-build PSUB3-C scope before authorizing compilation. Full-build runner capacity and qualification remain pending. [Approved preflight and disk thresholds](PSUB3-B-PREFLIGHT.md#approved-windows-preflight)
+PSUB3-B Windows preflight and the original synthetic Solo pilot passed. PSUB3-C qualified the hosted 3.13.18 x64 sentinel, including encrypted evidence retrieval, disk headroom and the focused installer upgrade, installed CRT hashes and uninstall. The operator guide and locally verified approval-whitespace and synthetic diagnostic changes are on `main`. [Preflight and original pilot](PSUB3-B-PREFLIGHT.md) · [Sentinel qualification](PSUB3-C-SENTINEL.md) · [PR #16](https://github.com/patrikkarlsson72/psub/pull/16)
+
+The later Solo walkthrough stopped before release approval. Run 50824965110 failed on trailing approval-comment whitespace. Run 50825752907 passed the approval and failed during synthetic evidence generation. Hosted synthetic reliability, independent roles and promotion, and the timed colleague walkthrough remain unverified. Carry those items into PSUB4 alongside the separate 3.14.11 bootstrap security review. The PSUB0–PSUB2 approvals and PSUB3-C qualification provide the baseline for that work. [Operator validation record](../RELEASE-OPERATOR-GUIDE.md#psub3-d-operator-validation-record) · [PSUB4 implementation plan](PSUB4-IMPLEMENTATION-PLAN.md)
