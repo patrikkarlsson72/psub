@@ -4,9 +4,9 @@ from contextlib import chdir, redirect_stderr, redirect_stdout
 from io import StringIO
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
-from subprocess import run, TimeoutExpired
+from subprocess import CompletedProcess, run, TimeoutExpired
 import sys
 import tempfile
 import unittest
@@ -15,7 +15,7 @@ from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".github" / "psub"))
 from approval import approval_comment, digest, request_record, reviewer_for, verified_record
-from payload import gpg, import_recipient, primary_fingerprints, promote, seal, synthetic
+from payload import GpgError, gpg, import_recipient, primary_fingerprints, promote, seal, synthetic
 from preflight import gather, preflight, provision, run_workspace
 
 
@@ -39,6 +39,13 @@ def decision(record, checksum, reviewer="reviewer", **changes):
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_recipient_armor_is_only_supplied_as_a_step_secret(self):
+        repository = Path(__file__).resolve().parents[1]
+        workflow = (repository / ".github/workflows/psub3-preflight.yml").read_text(encoding="utf-8")
+        key_inputs = re.findall(r"^\s*PSUB_RECIPIENT_KEY: (.+)$", workflow, re.MULTILINE)
+        self.assertEqual(key_inputs, ["${{ secrets.PSUB3_RECIPIENT_PUBLIC_KEY }}"] * 3)
+        self.assertNotIn("PSUB_RECIPIENT_KEY", workflow.split("\njobs:", 1)[0])
+
     def test_windows_workflow_requires_encrypted_artifact_id(self):
         repository = Path(__file__).resolve().parents[1]
         workflow = (repository / ".github/workflows/psub3-preflight.yml").read_text(encoding="utf-8")
@@ -169,6 +176,39 @@ class ApprovalTests(unittest.TestCase):
 
 
 class ArtifactTests(unittest.TestCase):
+    def test_gpg_uses_keyring_working_directory_and_portable_file_paths(self):
+        home = PureWindowsPath(r"D:\runner temp\gpg")
+        source = PureWindowsPath(r"D:\runner temp\evidence.zip")
+        with patch("payload.shutil.which", return_value="gpg"), \
+             patch("payload.subprocess.run", return_value=CompletedProcess([], 0, b"", b"")) as child:
+            gpg(home, "--encrypt", source)
+        command = child.call_args.args[0]
+        self.assertEqual(command[command.index("--homedir") + 1], ".")
+        self.assertEqual(child.call_args.kwargs["cwd"], home)
+        self.assertEqual(command[-1], "D:/runner temp/evidence.zip")
+
+    def test_recipient_diagnostics_distinguish_inspection_and_import(self):
+        armor = "-----BEGIN PGP PUBLIC KEY BLOCK-----\nfixture\n-----END PGP PUBLIC KEY BLOCK-----"
+        fingerprint = "A" * 40
+        listing = f"pub:::::::::\nfpr:::::::::{fingerprint}:\n".encode()
+        failed = CompletedProcess([], 2, b"private output", b"private log")
+        passed = CompletedProcess([], 0, listing, b"")
+        for executions, message in (
+            ([failed], "public-key inspection failed with exit 2"),
+            ([passed, failed], "public-key import failed with exit 2"),
+        ):
+            with self.subTest(message=message), patch("payload.shutil.which", return_value="gpg"), \
+                 patch("payload.subprocess.run", side_effect=executions), self.assertRaises(GpgError) as error:
+                import_recipient(Path("."), armor, fingerprint)
+            self.assertEqual(str(error.exception), f"GnuPG {message}")
+        with patch("payload.gpg") as child, self.assertRaisesRegex(GpgError, "one armored public key"):
+            import_recipient(Path("."), armor + "\n-----BEGIN PGP PRIVATE KEY BLOCK-----", fingerprint)
+        child.assert_not_called()
+        with patch("payload.gpg", return_value=b"sec:::::::::\n") as child, \
+             self.assertRaisesRegex(GpgError, "contains secret key material"):
+            import_recipient(Path("."), armor, fingerprint)
+        child.assert_called_once()
+
     def test_encrypt_private_evidence_with_only_the_recipient_public_key(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
@@ -181,7 +221,7 @@ class ArtifactTests(unittest.TestCase):
             key = gpg(recipient, "--armor", "--export", fingerprint).decode()
             with self.assertRaisesRegex(ValueError, "fingerprint"):
                 import_recipient(sender, key, "0" * 40)
-            import_recipient(sender, key, fingerprint)
+            import_recipient(sender, key.replace("\n", "\r\n"), fingerprint)
             (root / "logs").mkdir()
             (root / "logs" / "setup.log").write_text("private diagnostic fixture")
             plaintext = gather(root, {"status": "passed"})

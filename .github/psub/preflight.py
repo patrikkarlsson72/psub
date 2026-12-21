@@ -11,7 +11,7 @@ import tempfile
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from approval import output
-from payload import import_recipient, seal
+from payload import GpgError, import_recipient, seal
 
 
 class PreflightError(ValueError):
@@ -24,7 +24,7 @@ def stage(name):
     try:
         yield
     except Exception as exc:
-        detail = f" ({exc})" if isinstance(exc, PreflightError) else ""
+        detail = f" ({exc})" if isinstance(exc, (PreflightError, GpgError)) else ""
         print(f"Windows preflight: {name} failed{detail}.", file=sys.stderr, flush=True)
         raise
 
@@ -85,9 +85,10 @@ def gather(root, report):
 
 
 def run_workspace(request, destination, root, report, volumes):
-    with stage("recipient setup"):
+    with stage("recipient workspace"):
         home = root / "gpg"
         home.mkdir()
+    with stage("recipient setup"):
         fingerprint = request["recipientFingerprint"]
         import_recipient(home, os.environ["PSUB_RECIPIENT_KEY"], fingerprint)
     with stage("encryption probe"):

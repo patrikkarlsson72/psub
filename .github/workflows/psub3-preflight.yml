@@ -31,7 +31,6 @@ env:
   PSUB_SOLO_OPERATOR: ${{ vars.PSUB3_SOLO_OPERATOR }}
   PSUB_WINDOWS_ENABLED: ${{ vars.PSUB3_ENABLE_WINDOWS_PREFLIGHT }}
   PSUB_RECIPIENT_FINGERPRINT: ${{ vars.PSUB3_RECIPIENT_FINGERPRINT }}
-  PSUB_RECIPIENT_KEY: ${{ vars.PSUB3_RECIPIENT_PUBLIC_KEY }}
 
 jobs:
   prepare-build:
@@ -50,6 +49,8 @@ jobs:
           persist-credentials: false
       - name: Record build request
         id: request
+        env:
+          PSUB_RECIPIENT_KEY: ${{ secrets.PSUB3_RECIPIENT_PUBLIC_KEY }}
         run: python3 .github/psub/approval.py prepare build .psub3/build.json
       - name: Store immutable build request
         id: upload
@@ -93,6 +94,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PSUB_REQUEST_SHA: ${{ needs.prepare-build.outputs.sha }}
+          PSUB_RECIPIENT_KEY: ${{ secrets.PSUB3_RECIPIENT_PUBLIC_KEY }}
         run: python .github/psub/approval.py verify build .psub3/build.json
       - name: Generate and round-trip encrypted synthetic evidence
         if: inputs.profile == 'synthetic'
@@ -114,6 +116,8 @@ jobs:
       - name: Measure and provision Windows
         if: inputs.profile == 'windows-preflight'
         id: preflight
+        env:
+          PSUB_RECIPIENT_KEY: ${{ secrets.PSUB3_RECIPIENT_PUBLIC_KEY }}
         run: python .github/psub/preflight.py .psub3/build.json .psub3/windows-preflight.zip.gpg
       - name: Store encrypted Windows evidence if available
         if: ${{ !cancelled() && inputs.profile == 'windows-preflight' && steps.preflight.outputs.encrypted_evidence == 'true' }}

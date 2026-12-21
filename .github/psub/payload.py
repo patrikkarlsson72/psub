@@ -2,7 +2,7 @@
 
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePath
 import shutil
 import subprocess
 import sys
@@ -12,18 +12,30 @@ from zipfile import ZipFile
 from approval import digest, output, require
 
 
-def gpg(home, *args, data=None):
+class GpgError(ValueError):
+    """Public diagnostic from fixed text and numeric subprocess status only."""
+
+
+def gpg(home, *args, data=None, operation="operation"):
     executable = shutil.which("gpg")
-    if not executable and os.name == "nt":
+    if os.name == "nt" and os.environ.get("ProgramFiles"):
         bundled = Path(os.environ["ProgramFiles"]) / "Git" / "usr" / "bin" / "gpg.exe"
         if bundled.is_file():
             executable = str(bundled)
-    require(executable, "GnuPG must be available before provisioning.")
-    process = subprocess.run(
-        [executable, "--homedir", str(home), "--batch", "--no-tty", *map(str, args)],
-        input=data, capture_output=True, check=False,
-    )
-    require(process.returncode == 0, "GnuPG operation failed.")
+    if not executable:
+        raise GpgError("GnuPG executable unavailable")
+    # Git for Windows ships an MSYS GnuPG. Let it resolve the working directory
+    # itself instead of passing a native Windows path as its keyring home.
+    arguments = [arg.as_posix() if isinstance(arg, PurePath) else str(arg) for arg in args]
+    try:
+        process = subprocess.run(
+            [executable, "--no-options", "--homedir", ".", "--batch", "--no-tty", *arguments],
+            cwd=home, input=data, capture_output=True, check=False,
+        )
+    except OSError as exc:
+        raise GpgError(f"GnuPG could not start for {operation}") from exc
+    if process.returncode:
+        raise GpgError(f"GnuPG {operation} failed with exit {process.returncode}")
     return process.stdout
 
 
@@ -41,11 +53,25 @@ def primary_fingerprints(listing):
 
 
 def import_recipient(home, key, fingerprint):
-    require(key.startswith("-----BEGIN PGP PUBLIC KEY BLOCK-----"), "Expected a public key.")
-    data = key.encode()
-    listing = gpg(home, "--with-colons", "--import-options", "show-only", "--dry-run", "--import", data=data)
-    require(primary_fingerprints(listing) == [fingerprint], "Recipient fingerprint mismatch.")
-    gpg(home, "--import", data=data)
+    lines = key.strip().splitlines()
+    markers = [line for line in lines if line.startswith(("-----BEGIN ", "-----END "))]
+    if markers != ["-----BEGIN PGP PUBLIC KEY BLOCK-----", "-----END PGP PUBLIC KEY BLOCK-----"]:
+        raise GpgError("expected one armored public key block")
+    try:
+        data = key.encode("ascii")
+    except UnicodeEncodeError as exc:
+        raise GpgError("public key armor must be ASCII") from exc
+    listing = gpg(home, "--with-colons", "--import-options", "show-only", "--dry-run", "--import",
+                  data=data, operation="public-key inspection")
+    if any(row.startswith((b"sec:", b"ssb:")) for row in listing.splitlines()):
+        raise GpgError("recipient contains secret key material")
+    try:
+        fingerprints = primary_fingerprints(listing)
+    except (UnicodeError, IndexError) as exc:
+        raise GpgError("GnuPG returned invalid fingerprint metadata") from exc
+    if fingerprints != [fingerprint]:
+        raise GpgError("recipient fingerprint mismatch")
+    gpg(home, "--import", data=data, operation="public-key import")
 
 
 def seal(home, recipient, source, destination):
@@ -55,7 +81,7 @@ def seal(home, recipient, source, destination):
     with tempfile.TemporaryDirectory(dir=destination.parent) as work:
         encrypted = Path(work) / "bundle.gpg"
         gpg(home, "--trust-model", "always", "--recipient", recipient,
-            "--output", encrypted, "--encrypt", source)
+            "--output", encrypted.resolve(), "--encrypt", source.resolve(), operation="encryption")
         encrypted.replace(destination)
 
 
