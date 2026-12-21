@@ -16,6 +16,9 @@ on:
         default: independent
   workflow_call:
     inputs:
+      version:
+        type: string
+        default: '3.13.18'
       bootstrap_qualification:
         type: boolean
         required: true

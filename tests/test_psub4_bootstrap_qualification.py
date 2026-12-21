@@ -15,7 +15,7 @@ from preflight import provision
 def qualification_context(**changes):
     return {
         **context(PSUB_PROFILE=BOOTSTRAP_QUALIFICATION, GITHUB_WORKFLOW_REF=QUALIFICATION_WORKFLOW,
-                  PSUB_BOOTSTRAP_QUALIFICATION_ENABLED="true", PSUB_TARGET_VERSION="3.12.16",
+                  PSUB_BOOTSTRAP_QUALIFICATION_ENABLED="true", PSUB_TARGET_VERSION="3.13.18",
                   PSUB_RECIPIENT_FINGERPRINT="A" * 40,
                   PSUB_RECIPIENT_KEY="-----BEGIN PGP PUBLIC KEY BLOCK-----\nfixture"),
         **changes,
@@ -31,6 +31,22 @@ def operator_context(**changes):
 
 
 class BootstrapQualificationTests(unittest.TestCase):
+    def test_312_uses_reviewed_psub2_inputs_only_in_qualification(self):
+        record = request_record(qualification_context(PSUB_TARGET_VERSION="3.12.16"), "build")
+        self.assertEqual((record["targetVersion"], record["bootstrap"]), ("3.12.16", "3.14.11"))
+        self.assertNotIn("qualification", record)
+        self.assertEqual(record["baselineQualification"]["commit"], "8c43234f78a5f9b4edcc6357f6082fbc2950be8e")
+        self.assertEqual(record["bootstrapQualification"], request_record(operator_context(), "build")["bootstrapQualification"])
+        policy = record["sentinel"]
+        self.assertEqual((policy["crt"]["source"], policy["crt"]["version"]), ("visual-studio", "14.44.35211.0"))
+        self.assertEqual(len(policy["inventory"]["artifactNames"]), 48)
+        self.assertEqual(len(policy["inventory"]["externalPayloads"]), 12)
+        with self.assertRaisesRegex(ValueError, "Unknown build target"):
+            request_record(operator_context(PSUB_TARGET_VERSION="3.12.16"), "build")
+        for version in ("", "3.11.18", "3.12.17"):
+            with self.subTest(version=version), self.assertRaisesRegex(ValueError, "Unknown bootstrap qualification target"):
+                request_record(qualification_context(PSUB_TARGET_VERSION=version), "build")
+
     def test_candidate_request_is_fixed_and_keeps_operator_target_qualified(self):
         record = request_record(qualification_context(), "build")
         self.assertEqual((record["targetVersion"], record["bootstrap"], record["architecture"]),

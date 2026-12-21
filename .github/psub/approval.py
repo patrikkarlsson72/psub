@@ -13,6 +13,7 @@ from urllib.request import Request, urlopen
 MANIFEST_PATH = Path("provisioning/windows-build-tools.json")
 TARGET_CATALOG = Path(".github/psub/build-targets.json")
 BOOTSTRAP_CANDIDATE = Path("provisioning/bootstrap-3.14.11-candidate.json")
+QUALIFICATION_312 = Path(".github/psub/qualification-3.12.16.json")
 BOOTSTRAP_QUALIFICATION = "windows-bootstrap-qualification"
 WINDOWS_BUILD_PROFILES = ("windows-sentinel", BOOTSTRAP_QUALIFICATION)
 QUALIFICATION_WORKFLOW = (
@@ -51,15 +52,7 @@ def build_target(version):
     require((target["architecture"], target["buildMode"], target["runner"]) ==
             ("x64", "standard", "windows-2022"), "Unsupported build configuration.")
 
-    manifest = MANIFEST_PATH.read_bytes()
-    require(hashlib.sha256(manifest).hexdigest() == target["manifestSha256"],
-            "Provisioning manifest differs from the qualified target.")
-    manifest = json.loads(manifest)
-    source = next((item for item in manifest["compatibility"] if item["version"] == version), None)
-    require(source is not None and (source["uri"], source["sha256"]) ==
-            (target["sourceUrl"], target["sourceSha256"]), "Target source differs from the provisioning manifest.")
-    require(manifest["visualStudio"]["sdkVersion"] == target["sentinel"]["sdk"],
-            "Windows SDK differs from the provisioning manifest.")
+    manifest = validate_target_manifest(target, version)
     fields = ("architecture", "buildMode", "runner", "sourceUrl", "sourceSha256",
               "bootstrap", "bootstrapArchitecture", "manifestSha256", "qualification", "sentinel")
     resolved = {
@@ -82,14 +75,28 @@ def build_target(version):
     return resolved
 
 
-def bootstrap_pins(target):
+def validate_target_manifest(target, version):
+    manifest = MANIFEST_PATH.read_bytes()
+    require(hashlib.sha256(manifest).hexdigest() == target["manifestSha256"],
+            "Provisioning manifest differs from the reviewed target.")
+    manifest = json.loads(manifest)
+    source = next((item for item in manifest["compatibility"] if item["version"] == version), None)
+    require(source is not None and (source["uri"], source["sha256"]) ==
+            (target["sourceUrl"], target["sourceSha256"]), "Target source differs from the provisioning manifest.")
+    require(manifest["visualStudio"]["sdkVersion"] == target["sentinel"]["sdk"],
+            "Windows SDK differs from the provisioning manifest.")
+    return manifest
+
+
+def bootstrap_pins(target, *, qualification=False):
     candidate_bytes = BOOTSTRAP_CANDIDATE.read_bytes()
     candidate = json.loads(candidate_bytes)
     require((candidate["status"], candidate["probeTarget"], candidate["version"],
              candidate["architecture"], candidate["buildMode"]) ==
             ("candidate", "3.13.18", "3.14.11", "x64", "standard")
-            and (target["targetVersion"], target["bootstrap"], target["bootstrapArchitecture"]) ==
-            ("3.13.18", "3.14.11", "x64"),
+            and (target["bootstrap"], target["bootstrapArchitecture"]) == ("3.14.11", "x64")
+            and (target["targetVersion"] == "3.13.18" or
+                 qualification and target["targetVersion"] == "3.12.16"),
             "Unexpected bootstrap qualification pair.")
     return {
         "candidateSha256": hashlib.sha256(candidate_bytes).hexdigest(),
@@ -101,7 +108,19 @@ def bootstrap_pins(target):
     }
 
 
-def bootstrap_qualification_target():
+def bootstrap_qualification_target(version):
+    if version == "3.12.16":
+        profile = QUALIFICATION_312.read_bytes()
+        target = json.loads(profile)
+        require((target["targetVersion"], target["architecture"], target["buildMode"], target["runner"]) ==
+                (version, "x64", "standard", "windows-2022"), "Unexpected 3.12.16 qualification configuration.")
+        validate_target_manifest(target, version)
+        pins = bootstrap_pins(target, qualification=True)
+        require(pins["candidateSha256"] == target["bootstrapManifestSha256"],
+                "Bootstrap manifest differs from the qualified input.")
+        return {**target, "target": "3.12.16 x64", "qualificationProfileSha256": hashlib.sha256(profile).hexdigest(),
+                "bootstrapQualification": pins}
+    require(version == "3.13.18", "Unknown bootstrap qualification target.")
     target = build_target("3.13.18")
     qualification = target.pop("qualification")
     if "bootstrapQualification" not in target:
@@ -154,7 +173,7 @@ def request_record(env, gate):
                       buildReviewer=env["PSUB_BUILD_REVIEWER"], destination=f"psub3-promoted-{run}-1")
     elif profile != "synthetic":
         if profile == BOOTSTRAP_QUALIFICATION:
-            record.update(bootstrap_qualification_target())
+            record.update(bootstrap_qualification_target(env.get("PSUB_TARGET_VERSION", "3.13.18")))
         elif profile == "windows-sentinel":
             record.update(build_target(env["PSUB_TARGET_VERSION"]))
             if "bootstrapQualification" in record:

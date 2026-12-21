@@ -24,7 +24,7 @@ Acceptance requires local checks that an approved version resolves to the record
 
 ## B. Bootstrap qualification
 
-PSUB4-B is approved for standard 3.13.18 x64 with the pinned 3.14.11 x64 NuGet bootstrap. The operator catalog binds this exact hosted pair to run 50896971070 and its focused upgrade evidence. Local CLI and GUI policy and earlier target approvals retain their scope. The 3.12 and 3.11 hosted pairs remain pending. [Bootstrap review](PSUB4-B-BOOTSTRAP-REVIEW.md) · [Approved hosted result](PSUB4-B-HOSTED-QUALIFICATION.md#approved-hosted-result)
+PSUB4-B is approved for standard 3.13.18 x64 with the pinned 3.14.11 x64 NuGet bootstrap. The operator catalog binds this exact hosted pair to run 50896971070 and its focused upgrade evidence. Local CLI and GUI policy and earlier target approvals retain their scope. A qualification-only profile prepares 3.12.16 for a separately authorized run. Hosted 3.11 remains pending. [Bootstrap review](PSUB4-B-BOOTSTRAP-REVIEW.md) · [Approved hosted result](PSUB4-B-HOSTED-QUALIFICATION.md#approved-hosted-result) · [3.12.16 qualification](PSUB4-B-312-HOSTED-QUALIFICATION.md)
 
 Propose qualification per target, architecture and build mode. Start with existing discovery, helper, venv, pip, TLS and documentation probes. Use an end-to-end build and focused installer checks only where the bootstrap or dependency changes affect an enabled pair. Compare to the approved Build Evidence and record the reason for each new check. Enabling a new pair requires reviewed pins and a qualification record. Keep the prior entry available only while it remains acceptable under the reviewed security policy.
 

@@ -3,6 +3,13 @@ name: PSUB4 bootstrap qualification
 on:
   workflow_dispatch:
     inputs:
+      version:
+        description: CPython target for this qualification
+        type: choice
+        options:
+          - '3.13.18'
+          - '3.12.16'
+        default: '3.13.18'
       approval:
         description: Reviewer policy (Solo requires individual authorization)
         type: choice
@@ -20,6 +27,7 @@ jobs:
     uses: ./.github/workflows/psub4-build.yml
     with:
       bootstrap_qualification: true
+      version: ${{ inputs.version }}
       approval: ${{ inputs.approval }}
     secrets:
       PSUB3_RECIPIENT_PUBLIC_KEY: ${{ secrets.PSUB3_RECIPIENT_PUBLIC_KEY }}

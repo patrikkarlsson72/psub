@@ -10,6 +10,10 @@ $crt = (Get-Content -LiteralPath $RequestPath -Raw | ConvertFrom-Json).sentinel.
 if ($CrtDirectory) {
     foreach ($entry in $crt.files.PSObject.Properties) {
         $path = Join-Path $CrtDirectory $entry.Name
+        if ($crt.source -eq 'visual-studio' -and
+            (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $entry.Value) {
+            throw "Unexpected Visual Studio CRT SHA-256 for $($entry.Name)."
+        }
         $signature = Get-AuthenticodeSignature -LiteralPath $path
         $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($path)
         $fileVersion = '{0}.{1}.{2}.{3}' -f $version.FileMajorPart, $version.FileMinorPart, $version.FileBuildPart, $version.FilePrivatePart
