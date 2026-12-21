@@ -18,6 +18,10 @@ class PreflightError(ValueError):
     """A fixed diagnostic that is safe to show in a public log."""
 
 
+class DiskReserveError(PreflightError):
+    """The runner crossed a required free-space reserve."""
+
+
 @contextmanager
 def stage(name):
     print(f"Windows preflight: {name} started.", flush=True)
@@ -115,7 +119,27 @@ def check_disk(sample, report, phase):
     limits = report["request"]["sentinel"]["diskGiB"][phase]
     for role, gib in limits.items():
         if sample[roles[role]] < gib * 2**30:
-            raise PreflightError(f"{role} volume below {gib} GiB at {phase}")
+            error = DiskReserveError if phase == "reserve" else PreflightError
+            raise error(f"{role} volume below {gib} GiB at {phase}")
+
+
+def seal_workspace_evidence(home, fingerprint, destination, root, report, volumes, candidate=None):
+    with stage("evidence packaging"):
+        bundle = gather(root, report, candidate) if candidate else gather(root, report)
+    try:
+        if candidate:
+            with stage("post-packaging disk reserve"):
+                report["afterPackaging"] = sample_disk(volumes)
+                check_disk(report["afterPackaging"], report, "reserve")
+        with stage("evidence encryption"):
+            seal(home, fingerprint, bundle, destination)
+        if candidate:
+            with stage("post-encryption disk reserve"):
+                report["afterEncryption"] = sample_disk(volumes)
+                check_disk(report["afterEncryption"], report, "reserve")
+    finally:
+        bundle.unlink()
+    output("encrypted_evidence", "true")
 
 
 def run_workspace(request, destination, root, report, volumes, build_candidate=None):
@@ -156,15 +180,17 @@ def run_workspace(request, destination, root, report, volumes, build_candidate=N
         report["error"] = str(exc)
         raise
     finally:
-        with stage("evidence packaging"):
-            bundle = gather(root, report, candidate) if candidate else gather(root, report)
-            if candidate:
-                check_disk(sample_disk(volumes), report, "reserve")
-        with stage("evidence encryption"):
-            seal(home, fingerprint, bundle, destination)
-            if candidate:
-                check_disk(sample_disk(volumes), report, "reserve")
-            output("encrypted_evidence", "true")
+        try:
+            seal_workspace_evidence(home, fingerprint, destination, root, report, volumes, candidate)
+        except DiskReserveError as exc:
+            report["status"] = "failed"
+            report["error"] = str(exc)
+            report["diskReserveFailure"] = "afterEncryption" if "afterEncryption" in report else "afterPackaging"
+            # Reclaim the space used by the candidate ciphertext before
+            # sealing the smaller diagnostics bundle with the failed result.
+            destination.unlink(missing_ok=True)
+            seal_workspace_evidence(home, fingerprint, destination, root, report, volumes)
+            raise
 
 
 def preflight(request, destination, build_candidate=None):

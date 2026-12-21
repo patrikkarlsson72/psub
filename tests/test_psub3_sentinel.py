@@ -1,6 +1,7 @@
 """Local PSUB3-C contract tests. No hosted dispatch or CPython build."""
 
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -9,7 +10,8 @@ from zipfile import ZipFile
 
 from test_psub3_preflight import context
 from approval import digest, request_record
-from preflight import PreflightError, check_disk, gather
+from payload import gpg, primary_fingerprints
+from preflight import PreflightError, check_disk, gather, run_workspace
 from sentinel import extract_crt, validate_candidate
 
 
@@ -40,6 +42,56 @@ class SentinelTests(unittest.TestCase):
             for letter in exact:
                 with self.subTest(phase=phase, volume=letter), self.assertRaises(PreflightError):
                     check_disk({**exact, letter: exact[letter] - 1}, report, phase)
+
+    def assert_late_reserve_failure_uploads_diagnostics(self, phase):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            recipient = root / "recipient"
+            recipient.mkdir(mode=0o700)
+            gpg(recipient, "--pinentry-mode", "loopback", "--passphrase", "",
+                "--quick-generate-key", "PSUB reserve failure fixture", "rsa2048", "encr", "1d")
+            fingerprint, = primary_fingerprints(gpg(recipient, "--with-colons", "--list-keys"))
+            key = gpg(recipient, "--armor", "--export", fingerprint).decode()
+            request = {**self.request(), "recipientFingerprint": fingerprint}
+            sufficient = {"C:": 10 * 2**30, "D:": 12 * 2**30}
+            low = {**sufficient, "D:": 4 * 2**30 - 1}
+            samples = [sufficient, low] if phase == "afterPackaging" else [sufficient, sufficient, low]
+            report = {"request": request, "volumes": {"os": "C:", "work": "D:"},
+                      "passes": [{"minimum": sufficient}]}
+            destination = root / "upload" / "evidence.zip.gpg"
+            outputs = root / "outputs"
+            candidate = root / "candidate.zip"
+            candidate.write_bytes(b"fixture candidate")
+            evidence = root / "evidence"
+            evidence.mkdir()
+            (evidence / "summary.txt").write_bytes(b"fixture build evidence")
+
+            def fixture_build(_request, work_root, _report, _volumes, _provisioned):
+                (work_root / "logs" / "build.log").write_bytes(b"private fixture log")
+                return candidate, evidence
+
+            with patch.dict(os.environ, {"PSUB_RECIPIENT_KEY": key, "GITHUB_OUTPUT": str(outputs)}), \
+                 patch("preflight.sample_disk", side_effect=samples), patch("preflight.provision"):
+                with self.assertRaisesRegex(PreflightError, "work volume below 4 GiB"):
+                    run_workspace(request, destination, root, report, sufficient, fixture_build)
+            self.assertEqual(outputs.read_text().strip(), "encrypted_evidence=true")
+            self.assertEqual(list(destination.parent.iterdir()), [destination])
+            self.assertFalse((root / "qualification.zip").exists())
+            decrypted = root / "local-decryption.zip"
+            gpg(recipient, "--output", decrypted, "--decrypt", destination)
+            with ZipFile(decrypted) as archive:
+                status = json.loads(archive.read("disk-and-image.json"))
+                self.assertEqual(status["status"], "failed")
+                self.assertEqual(status["diskReserveFailure"], phase)
+                self.assertEqual(status[phase], low)
+                self.assertEqual(archive.read("logs/build.log"), b"private fixture log")
+                self.assertFalse(any(name.startswith("candidate/") for name in archive.namelist()))
+
+    def test_reserve_breach_after_packaging_uploads_encrypted_diagnostics(self):
+        self.assert_late_reserve_failure_uploads_diagnostics("afterPackaging")
+
+    def test_reserve_breach_after_encryption_uploads_encrypted_diagnostics(self):
+        self.assert_late_reserve_failure_uploads_diagnostics("afterEncryption")
 
     def test_crt_requires_matching_container_and_file_digests(self):
         import hashlib
