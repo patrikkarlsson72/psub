@@ -14,6 +14,17 @@ on:
           - independent
           - solo
         default: independent
+  workflow_call:
+    inputs:
+      bootstrap_qualification:
+        type: boolean
+        required: true
+      approval:
+        type: string
+        required: true
+    secrets:
+      PSUB3_RECIPIENT_PUBLIC_KEY:
+        required: true
 
 permissions:
   contents: read
@@ -23,11 +34,13 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  PSUB_PROFILE: windows-sentinel
+  PSUB_PROFILE: ${{ inputs.bootstrap_qualification && 'windows-bootstrap-qualification' || 'windows-sentinel' }}
   PSUB_MODE: ${{ inputs.approval }}
   PSUB_SOLO_OPERATOR: ${{ vars.PSUB3_SOLO_OPERATOR }}
   PSUB_TARGET_VERSION: ${{ inputs.version }}
   PSUB_SENTINEL_ENABLED: ${{ vars.PSUB3_ENABLE_WINDOWS_SENTINEL }}
+  PSUB_BOOTSTRAP_QUALIFICATION_ENABLED: ${{ vars.PSUB4_ENABLE_BOOTSTRAP_QUALIFICATION }}
+  PSUB_ARTIFACT_PREFIX: ${{ inputs.bootstrap_qualification && 'psub4-bootstrap-qualification' || 'psub4-build' }}
   PSUB_RECIPIENT_FINGERPRINT: ${{ vars.PSUB3_RECIPIENT_FINGERPRINT }}
   PYTHONDONTWRITEBYTECODE: '1'
 
@@ -56,7 +69,7 @@ jobs:
         id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: psub4-build-request-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ env.PSUB_ARTIFACT_PREFIX }}-request-${{ github.run_id }}-${{ github.run_attempt }}
           path: .psub3/build.json
           include-hidden-files: true
           if-no-files-found: error
@@ -94,6 +107,7 @@ jobs:
       - name: Build the approved CPython target
         id: preflight
         env:
+          PSUB_REQUEST_SHA: ${{ needs.prepare-build.outputs.sha }}
           PSUB_RECIPIENT_KEY: ${{ secrets.PSUB3_RECIPIENT_PUBLIC_KEY }}
         run: python .github/psub/sentinel.py .psub3/build.json .psub3/windows-build.zip.gpg
       - name: Store encrypted Windows evidence if available
@@ -101,7 +115,7 @@ jobs:
         id: windows-evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: psub4-build-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ env.PSUB_ARTIFACT_PREFIX }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: .psub3/windows-build.zip.gpg
           include-hidden-files: true
           if-no-files-found: error

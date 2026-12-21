@@ -7,7 +7,8 @@ param(
     [ValidateSet('Toolchain', 'All')]
     [string]$Stage = 'All',
     [switch]$TestCompatibility,
-    [switch]$HostedBootstrap
+    [switch]$HostedBootstrap,
+    [string]$BootstrapQualificationRequest
 )
 
 $ErrorActionPreference = 'Stop'
@@ -18,6 +19,15 @@ $scriptDirectory = Join-Path (Split-Path -Parent $PSScriptRoot) 'Script'
 . (Join-Path $PSScriptRoot 'PsubHostedBootstrap.ps1')
 . (Join-Path $PSScriptRoot 'PsubCompatibilityProbes.ps1')
 $manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'windows-build-tools.json') -Raw | ConvertFrom-Json
+$qualification = $null
+if ($BootstrapQualificationRequest) {
+    if (-not $HostedBootstrap -or $Stage -ne 'All' -or $TestCompatibility) {
+        throw 'Bootstrap qualification uses only the hosted provisioning path.'
+    }
+    . (Join-Path $scriptDirectory 'PsubBootstrapQualification.ps1')
+    $qualification = Read-PsubBootstrapQualification -RequestPath $BootstrapQualificationRequest
+    $manifest.python = $qualification.Candidate
+}
 if ($TestCompatibility -and $Stage -ne 'All') {
     throw '-TestCompatibility requires the All stage.'
 }
@@ -223,10 +233,14 @@ try {
     $evidence.psubDiscovery = 'Visual Studio, vcvars64, and requested SDK verified'
 
     if ($Stage -eq 'All') {
-        $pythonRoot = Join-Path $env:ProgramFiles $manifest.python.directory
-        $python = Join-Path $pythonRoot 'python.exe'
+        $python = ''
+        if (-not $qualification) {
+            $pythonRoot = Join-Path $env:ProgramFiles $manifest.python.directory
+            $python = Join-Path $pythonRoot 'python.exe'
+        }
         if ($HostedBootstrap) {
-            $bootstrap = Get-PsubHostedBootstrap -InstalledPath $python -Python $manifest.python -WorkRoot $root -TempPath $temp
+            $bootstrap = Get-PsubHostedBootstrap -InstalledPath $python -Python $manifest.python `
+                -WorkRoot $root -TempPath $temp -NuGetOnly:([bool]$qualification)
             $python = $bootstrap.Path
             $actions.Add(@{ name = 'Python'; action = $bootstrap.Action; source = $bootstrap.Source })
         } else {
@@ -258,6 +272,10 @@ try {
             sha256 = (Get-FileHash -LiteralPath $python -Algorithm SHA256).Hash
         }
         if ($HostedBootstrap) { $evidence.bootstrapPython.source = $bootstrap.Source }
+        if ($qualification) {
+            $evidence.bootstrapQualificationSha256 = $qualification.Request.bootstrapQualification.candidateSha256
+            $evidence.bootstrapPython.dllSha256 = (Get-FileHash -LiteralPath (Join-Path (Split-Path -Parent $python) 'python314.dll') -Algorithm SHA256).Hash
+        }
         if ($TestCompatibility) { Test-ReleaseCompatibility $python $tar }
     }
 

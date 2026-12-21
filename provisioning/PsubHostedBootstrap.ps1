@@ -12,19 +12,21 @@ function Test-PsubHostedBootstrapExecutable {
 }
 
 function Get-PsubHostedBootstrap {
-    param([string]$InstalledPath, $Python, [string]$WorkRoot, [string]$TempPath)
+    param([string]$InstalledPath, $Python, [string]$WorkRoot, [string]$TempPath, [switch]$NuGetOnly)
 
-    $candidates = [ordered]@{ 'installed' = $InstalledPath }
-    if ($env:RUNNER_TOOL_CACHE) {
-        $candidates['runner-tool-cache'] = Join-Path $env:RUNNER_TOOL_CACHE "Python/$($Python.version)/$($Python.architecture)/python.exe"
-    }
-    foreach ($candidate in $candidates.GetEnumerator()) {
-        if (-not (Test-Path -LiteralPath $candidate.Value -PathType Leaf)) { continue }
-        try {
-            Test-PsubHostedBootstrapExecutable -Path $candidate.Value -Python $Python
-            return @{ Path = $candidate.Value; Action = 'already-compliant'; Source = $candidate.Key }
-        } catch {
-            Write-Host "Hosted bootstrap candidate '$($candidate.Key)' did not pass verification."
+    if (-not $NuGetOnly) {
+        $candidates = [ordered]@{ 'installed' = $InstalledPath }
+        if ($env:RUNNER_TOOL_CACHE) {
+            $candidates['runner-tool-cache'] = Join-Path $env:RUNNER_TOOL_CACHE "Python/$($Python.version)/$($Python.architecture)/python.exe"
+        }
+        foreach ($candidate in $candidates.GetEnumerator()) {
+            if (-not (Test-Path -LiteralPath $candidate.Value -PathType Leaf)) { continue }
+            try {
+                Test-PsubHostedBootstrapExecutable -Path $candidate.Value -Python $Python
+                return @{ Path = $candidate.Value; Action = 'already-compliant'; Source = $candidate.Key }
+            } catch {
+                Write-Host "Hosted bootstrap candidate '$($candidate.Key)' did not pass verification."
+            }
         }
     }
 
@@ -32,6 +34,7 @@ function Get-PsubHostedBootstrap {
     $destination = Join-Path $WorkRoot "python-nuget-$($Python.version)-$($Python.architecture)"
     $pythonPath = Join-Path $destination 'tools/python.exe'
     if (Test-Path -LiteralPath $destination) {
+        if ($NuGetOnly) { throw 'Bootstrap qualification requires a fresh NuGet extraction.' }
         Test-PsubHostedBootstrapExecutable -Path $pythonPath -Python $Python
         return @{ Path = $pythonPath; Action = 'already-compliant'; Source = 'nuget' }
     }
@@ -41,7 +44,11 @@ function Get-PsubHostedBootstrap {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $staging = Join-Path $TempPath 'python-nuget'
     [IO.Compression.ZipFile]::ExtractToDirectory($package, $staging)
-    Test-PsubHostedBootstrapExecutable -Path (Join-Path $staging 'tools/python.exe') -Python $Python
+    $stagedPython = Join-Path $staging 'tools/python.exe'
+    if ($NuGetOnly) {
+        Test-PsubBootstrapQualificationFiles -Path $stagedPython -Candidate $Python
+    }
+    Test-PsubHostedBootstrapExecutable -Path $stagedPython -Python $Python
     [IO.Directory]::Move($staging, $destination)
     return @{ Path = $pythonPath; Action = 'extract'; Source = 'nuget' }
 }

@@ -12,6 +12,12 @@ from urllib.request import Request, urlopen
 
 MANIFEST_PATH = Path("provisioning/windows-build-tools.json")
 TARGET_CATALOG = Path(".github/psub/build-targets.json")
+BOOTSTRAP_CANDIDATE = Path("provisioning/bootstrap-3.14.11-candidate.json")
+BOOTSTRAP_QUALIFICATION = "windows-bootstrap-qualification"
+WINDOWS_BUILD_PROFILES = ("windows-sentinel", BOOTSTRAP_QUALIFICATION)
+QUALIFICATION_WORKFLOW = (
+    "patrikkarlsson72/psub/.github/workflows/psub4-bootstrap-qualification.yml@refs/heads/main"
+)
 
 
 def require(condition, message):
@@ -66,6 +72,28 @@ def build_target(version):
     }
 
 
+def bootstrap_qualification_target():
+    target = build_target("3.13.18")
+    candidate_bytes = BOOTSTRAP_CANDIDATE.read_bytes()
+    candidate = json.loads(candidate_bytes)
+    require((candidate["status"], candidate["probeTarget"], candidate["version"],
+             candidate["architecture"], candidate["buildMode"]) ==
+            ("candidate", target["targetVersion"], "3.14.11", "x64", "standard"),
+            "Unexpected bootstrap qualification pair.")
+    require(target["bootstrap"] == "3.14.10", "Unexpected qualification baseline bootstrap.")
+    target["baselineQualification"] = target.pop("qualification")
+    target["bootstrap"] = candidate["version"]
+    target["bootstrapQualification"] = {
+        "candidateSha256": hashlib.sha256(candidate_bytes).hexdigest(),
+        "source": "nuget",
+        "package": candidate["hostedPackage"],
+        "publisher": candidate["installer"]["publisher"],
+        "pythonExeSha256": candidate["pythonExeSha256"],
+        "pythonDllSha256": candidate["pythonDllSha256"],
+    }
+    return target
+
+
 def request_record(env, gate):
     require(env["GITHUB_REPOSITORY"] == "patrikkarlsson72/psub", "Unexpected repository.")
     require(env["GITHUB_EVENT_NAME"] == "workflow_dispatch", "Manual dispatch required.")
@@ -76,7 +104,7 @@ def request_record(env, gate):
     require(env["GITHUB_ACTOR"] == env["GITHUB_TRIGGERING_ACTOR"], "Unexpected dispatcher.")
     mode, profile, run = env["PSUB_MODE"], env["PSUB_PROFILE"], env["GITHUB_RUN_ID"]
     require(mode in ("independent", "solo"), "Unknown approval mode.")
-    require(profile in ("synthetic", "windows-preflight", "windows-sentinel"), "Unknown profile.")
+    require(profile in ("synthetic", "windows-preflight", *WINDOWS_BUILD_PROFILES), "Unknown profile.")
     if mode == "solo":
         require(env.get("PSUB_SOLO_OPERATOR", "").casefold() == env["GITHUB_ACTOR"].casefold(),
                 "Solo pilot is not authorized.")
@@ -86,6 +114,11 @@ def request_record(env, gate):
     if profile == "windows-sentinel":
         require(gate == "build" and env.get("PSUB_SENTINEL_ENABLED") == "true",
                 "Windows sentinel is disabled, or promotion was requested for real evidence.")
+    if profile == BOOTSTRAP_QUALIFICATION:
+        require(gate == "build" and env.get("PSUB_BOOTSTRAP_QUALIFICATION_ENABLED") == "true",
+                "Bootstrap qualification is disabled, or promotion was requested for qualification evidence.")
+        require(env.get("GITHUB_WORKFLOW_REF") == QUALIFICATION_WORKFLOW,
+                "Bootstrap qualification requires its dedicated workflow.")
     record = {
         "id": f"{run}-1-{gate}", "gate": gate, "run": run, "attempt": 1,
         "ref": env["GITHUB_REF"], "commit": env["GITHUB_SHA"], "operator": env["GITHUB_ACTOR"],
@@ -102,7 +135,9 @@ def request_record(env, gate):
                       buildId=f"{run}-1-build", buildRun=run, buildAttempt=1,
                       buildReviewer=env["PSUB_BUILD_REVIEWER"], destination=f"psub3-promoted-{run}-1")
     elif profile != "synthetic":
-        if profile == "windows-sentinel":
+        if profile == BOOTSTRAP_QUALIFICATION:
+            record.update(bootstrap_qualification_target())
+        elif profile == "windows-sentinel":
             record.update(build_target(env["PSUB_TARGET_VERSION"]))
         else:
             manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
@@ -123,6 +158,10 @@ def request_record(env, gate):
 
 def approval_comment(record, checksum):
     return f'approve {record["id"]} {checksum}'
+
+
+def request_bytes(record):
+    return (json.dumps(record, sort_keys=True, indent=2) + "\n").encode()
 
 
 def verified_record(path, checksum, expected):
@@ -179,7 +218,7 @@ def main():
     expected = request_record(os.environ, gate)
     if operation == "prepare":
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes((json.dumps(expected, sort_keys=True, indent=2) + "\n").encode())
+        path.write_bytes(request_bytes(expected))
         checksum = digest(path)
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
             summary.write(f"### {gate.title()} approval\n\n"
@@ -190,7 +229,7 @@ def main():
         output("environment", expected["environment"])
         if gate == "release":
             output("destination", expected["destination"])
-        elif expected["profile"] == "windows-sentinel":
+        elif expected["profile"] in WINDOWS_BUILD_PROFILES:
             output("runner", expected["runner"])
     elif operation == "verify":
         checksum = os.environ["PSUB_REQUEST_SHA"]

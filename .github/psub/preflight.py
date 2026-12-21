@@ -10,7 +10,7 @@ import sys
 import tempfile
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from approval import output
+from approval import BOOTSTRAP_QUALIFICATION, WINDOWS_BUILD_PROFILES, output, request_bytes
 from payload import GpgError, import_recipient, seal
 
 
@@ -78,7 +78,14 @@ def measured_command(command, env, log_path, volumes, sample_memory=None):
 def provision(work, logs, volumes, report, pass_number):
     before = set(work.glob("runs/*/evidence.json"))
     command = windows_command(Path("provisioning/Provision-WindowsBuildEnvironment.ps1"))
-    result = measured_command(command + ["-Stage", "All", "-WorkRoot", str(work), "-HostedBootstrap"],
+    command += ["-Stage", "All", "-WorkRoot", str(work), "-HostedBootstrap"]
+    request = report.get("request", {})
+    if request.get("profile") == BOOTSTRAP_QUALIFICATION:
+        bound_request = logs / "bootstrap-qualification.json"
+        with bound_request.open("xb") as stream:
+            stream.write(request_bytes(request))
+        command += ["-BootstrapQualificationRequest", str(bound_request)]
+    result = measured_command(command,
                               windows_environment(), logs / f"provision-{pass_number}.log", volumes)
     report["passes"].append(result)
     code = result["exitCode"]
@@ -97,7 +104,8 @@ def provision(work, logs, volumes, report, pass_number):
 
 
 def gather(root, report, candidate=None):
-    bundle = root / "qualification.zip" if report.get("request", {}).get("profile") == "windows-sentinel" else root / "preflight.zip"
+    profile = report.get("request", {}).get("profile")
+    bundle = root / ("qualification.zip" if profile in WINDOWS_BUILD_PROFILES else "preflight.zip")
     with ZipFile(bundle, "x", compression=ZIP_DEFLATED) as archive:
         archive.writestr("disk-and-image.json", json.dumps(report, indent=2))
         for path in sorted((root / "logs").glob("*.log")):
@@ -195,8 +203,8 @@ def run_workspace(request, destination, root, report, volumes, build_candidate=N
 
 def preflight(request, destination, build_candidate=None):
     with stage("runner setup"):
-        expected_profile = "windows-sentinel" if build_candidate else "windows-preflight"
-        if os.name != "nt" or request["profile"] != expected_profile:
+        expected_profiles = WINDOWS_BUILD_PROFILES if build_candidate else ("windows-preflight",)
+        if os.name != "nt" or request["profile"] not in expected_profiles:
             raise PreflightError("matching Windows profile required")
         runner_temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
         paths = {
