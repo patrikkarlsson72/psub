@@ -1,0 +1,203 @@
+"""Local PSUB3-B workflow fixtures. No GitHub dispatch or Windows provisioning."""
+
+import json
+import os
+from pathlib import Path
+from subprocess import TimeoutExpired
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+from zipfile import ZipFile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".github" / "psub"))
+from approval import approval_comment, digest, request_record, reviewer_for, verified_record
+from payload import gpg, import_recipient, primary_fingerprints, promote, seal, synthetic
+from preflight import gather, provision
+
+
+def context(**changes):
+    return {
+        "GITHUB_REPOSITORY": "patrikkarlsson72/psub", "GITHUB_EVENT_NAME": "workflow_dispatch",
+        "GITHUB_REF": "refs/heads/main", "GITHUB_REF_PROTECTED": "true", "GITHUB_RUN_ATTEMPT": "1",
+        "GITHUB_ACTOR": "operator", "GITHUB_TRIGGERING_ACTOR": "operator", "GITHUB_RUN_ID": "123",
+        "GITHUB_SHA": "a" * 40, "PSUB_MODE": "independent", "PSUB_PROFILE": "synthetic",
+        "PSUB_CANDIDATE_ID": "456", "PSUB_CANDIDATE_SHA": "b" * 64, "PSUB_CIPHER_SHA": "c" * 64,
+        "PSUB_BUILD_REVIEWER": "builder", **changes,
+    }
+
+
+def decision(record, checksum, reviewer="reviewer", **changes):
+    return {
+        "state": "approved", "comment": approval_comment(record, checksum),
+        "environments": [{"name": record["environment"]}], "user": {"login": reviewer},
+        **changes,
+    }
+
+
+class ApprovalTests(unittest.TestCase):
+    def test_only_first_manual_attempt_on_protected_main(self):
+        for key, value in {
+            "GITHUB_REPOSITORY": "fork/psub", "GITHUB_REF": "refs/heads/feature",
+            "GITHUB_REF_PROTECTED": "false", "GITHUB_RUN_ATTEMPT": "2",
+            "GITHUB_EVENT_NAME": "push", "GITHUB_TRIGGERING_ACTOR": "someone-else",
+        }.items():
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                request_record(context(**{key: value}), "build")
+
+    def test_solo_requires_explicit_operator_and_exact_review(self):
+        with self.assertRaisesRegex(ValueError, "Solo pilot"):
+            request_record(context(PSUB_MODE="solo"), "build")
+        for gate in ("build", "release"):
+            record = request_record(context(PSUB_MODE="solo", PSUB_SOLO_OPERATOR="operator"), gate)
+            self.assertEqual(record["environment"], f"psub3-{gate}-solo")
+            self.assertEqual(reviewer_for([decision(record, "abc", "operator")], record, "abc"), "operator")
+            with self.assertRaisesRegex(ValueError, "Unexpected solo"):
+                reviewer_for([decision(record, "abc")], record, "abc")
+
+    def test_independent_release_requires_third_person(self):
+        record = request_record(context(), "release")
+        self.assertEqual(reviewer_for([decision(record, "abc")], record, "abc"), "reviewer")
+        for login in ("operator", "BUILDER"):
+            with self.subTest(login=login), self.assertRaisesRegex(ValueError, "Independent"):
+                reviewer_for([decision(record, "abc", login)], record, "abc")
+
+    def test_missing_wrong_rejected_and_ambiguous_reviews(self):
+        record = request_record(context(), "build")
+        self.assertIsNone(reviewer_for([], record, "abc"))
+        self.assertIsNone(reviewer_for([decision(record, "abc", environments=[])], record, "abc"))
+        for history in (
+            [decision(record, "other")],
+            [decision(record, "abc", state="rejected")],
+            [decision(record, "abc")] * 2,
+        ):
+            with self.subTest(history=history), self.assertRaises(ValueError):
+                reviewer_for(history, record, "abc")
+
+    def test_request_binds_artifact_id_and_content(self):
+        expected = request_record(context(), "release")
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "request.json"
+            path.write_text(json.dumps(expected))
+            checksum = digest(path)
+            self.assertEqual(verified_record(path, checksum, expected), expected)
+            changed = request_record(context(PSUB_CANDIDATE_ID="789"), "release")
+            with self.assertRaisesRegex(ValueError, "differs"):
+                verified_record(path, checksum, changed)
+            path.write_text(json.dumps(changed))
+            with self.assertRaisesRegex(ValueError, "digest"):
+                verified_record(path, checksum, expected)
+
+    def test_windows_profile_is_disabled_by_default_and_cannot_promote(self):
+        with self.assertRaisesRegex(ValueError, "disabled"):
+            request_record(context(PSUB_PROFILE="windows-preflight"), "build")
+        enabled = context(PSUB_PROFILE="windows-preflight", PSUB_WINDOWS_ENABLED="true",
+                          PSUB_RECIPIENT_FINGERPRINT="A" * 40,
+                          PSUB_RECIPIENT_KEY="-----BEGIN PGP PUBLIC KEY BLOCK-----\nfixture")
+        record = request_record(enabled, "build")
+        self.assertEqual((record["target"], record["bootstrap"]), ("3.13.18 x64", "3.14.10"))
+        with self.assertRaisesRegex(ValueError, "differs"):
+            with tempfile.TemporaryDirectory() as work:
+                path = Path(work) / "build.json"
+                path.write_text(json.dumps(record))
+                changed = request_record({**enabled, "PSUB_RECIPIENT_KEY": enabled["PSUB_RECIPIENT_KEY"] + "2"}, "build")
+                verified_record(path, digest(path), changed)
+        with self.assertRaisesRegex(ValueError, "promotion"):
+            request_record(enabled, "release")
+
+
+class ArtifactTests(unittest.TestCase):
+    def test_encrypt_private_evidence_with_only_the_recipient_public_key(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            recipient, sender = root / "recipient", root / "sender"
+            for home in (recipient, sender):
+                home.mkdir(mode=0o700)
+            gpg(recipient, "--pinentry-mode", "loopback", "--passphrase", "",
+                "--quick-generate-key", "PSUB test recipient", "rsa2048", "encr", "1d")
+            fingerprint, = primary_fingerprints(gpg(recipient, "--with-colons", "--list-keys"))
+            key = gpg(recipient, "--armor", "--export", fingerprint).decode()
+            with self.assertRaisesRegex(ValueError, "fingerprint"):
+                import_recipient(sender, key, "0" * 40)
+            import_recipient(sender, key, fingerprint)
+            (root / "logs").mkdir()
+            (root / "logs" / "setup.log").write_text("private diagnostic fixture")
+            plaintext = gather(root, {"status": "passed"})
+            encrypted = root / "upload" / "evidence.zip.gpg"
+            seal(sender, fingerprint, plaintext, encrypted)
+            self.assertEqual(list(encrypted.parent.iterdir()), [encrypted])
+            self.assertNotIn(b"private diagnostic fixture", encrypted.read_bytes())
+            with self.assertRaisesRegex(ValueError, "GnuPG"):
+                gpg(sender, "--decrypt", encrypted)
+            recovered = root / "recovered.zip"
+            gpg(recipient, "--output", recovered, "--decrypt", encrypted)
+            self.assertEqual(digest(recovered), digest(plaintext))
+            with ZipFile(recovered) as bundle:
+                self.assertEqual(bundle.read("logs/setup.log"), b"private diagnostic fixture")
+
+    def test_synthetic_promotion_accepts_exact_candidate_and_rejects_changes(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            with patch.dict(os.environ, {"GITHUB_OUTPUT": str(root / "outputs")}):
+                synthetic(request_record(context(), "build"), root)
+            candidate = root / "candidate"
+            receipt = candidate / "receipt.json"
+            cipher = candidate / "qualification.zip.gpg"
+            archive = candidate / "fixture.zip"
+            record = request_record(context(PSUB_CANDIDATE_SHA=digest(archive), PSUB_CIPHER_SHA=digest(cipher)), "release")
+            original_receipt = receipt.read_bytes()
+            for result, code in (("failed", 1), ("cancelled", 1)):
+                data = json.loads(original_receipt)
+                data.update(result=result, exitCode=code)
+                receipt.write_text(json.dumps(data))
+                with self.subTest(result=result), self.assertRaisesRegex(ValueError, "successful"):
+                    promote(record, root)
+            receipt.write_bytes(original_receipt)
+            for path, error in ((cipher, "ciphertext"), (archive, "ZIP")):
+                original = path.read_bytes()
+                path.write_bytes(b"{}")
+                with self.subTest(path=path.name), self.assertRaisesRegex(ValueError, error):
+                    promote(record, root)
+                path.write_bytes(original)
+            receipt.unlink()
+            with self.assertRaises(FileNotFoundError):
+                promote(record, root)
+            receipt.write_bytes(original_receipt)
+            promote(record, root)
+            self.assertEqual(digest(root / "promoted" / "fixture.zip"), record["zipSha256"])
+
+
+class ProvisioningTests(unittest.TestCase):
+    def test_sampling_and_existing_provisioner_on_success_and_restart(self):
+        for exit_code in (0, 3010):
+            with self.subTest(code=exit_code), tempfile.TemporaryDirectory() as work:
+                root = Path(work)
+                evidence = root / "work" / "runs" / "fixture" / "evidence.json"
+                report = {"passes": []}
+
+                def spawn(command, **kwargs):
+                    self.assertTrue(command[command.index("-File") + 1].endswith("Provision-WindowsBuildEnvironment.ps1"))
+                    self.assertEqual(command[command.index("-Stage") + 1], "All")
+                    self.assertNotIn("-TestCompatibility", command)
+                    evidence.parent.mkdir(parents=True)
+                    evidence.write_text('{"status":"passed","exitCode":0}', encoding="utf-8-sig")
+                    return process
+
+                process = Mock()
+                process.wait.side_effect = [TimeoutExpired("fixture", 2), exit_code]
+                samples = [{"X:": 30}, {"X:": 10}, {"X:": 20}]
+                with patch.dict(os.environ, {"SystemRoot": str(root)}), \
+                     patch("preflight.subprocess.Popen", side_effect=spawn), \
+                     patch("preflight.sample_disk", side_effect=samples):
+                    if exit_code:
+                        with self.assertRaisesRegex(ValueError, "restart"):
+                            provision(root / "work", root, ["X:"], report, 1)
+                    else:
+                        self.assertEqual(provision(root / "work", root, ["X:"], report, 1)["status"], "passed")
+                self.assertEqual(report["passes"][0], {
+                    "exitCode": exit_code, "initial": samples[0], "minimum": samples[1], "after": samples[2],
+                })
+
+
+if __name__ == "__main__":
+    unittest.main()

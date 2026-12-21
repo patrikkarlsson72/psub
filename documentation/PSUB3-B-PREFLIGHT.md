@@ -1,0 +1,25 @@
+# PSUB3-B — Preflight and workflow foundations
+
+The [PSUB3 plan](PSUB3-IMPLEMENTATION-PLAN.md) is the approval baseline. This change adds a manual workflow to the public PSUB repository and local synthetic tests. Repository settings, GitHub-hosted dispatches, runner measurements, and installer qualification are pending authorization. The workflow never invokes the CPython build engine. The Windows profile calls the existing provisioning script, including its small ARM64EC toolchain probe. [Provisioning instructions](../provisioning/README.md)
+
+## Review the repository settings
+
+Before any separately authorized pilot, put the reviewed workflow on protected `main` through the usual review process. Protect workflow and provisioning changes with review and restrict environment deployment branches to `main`. Use required reviewers and disable administrator bypass for each configured environment.
+
+| Mode | Environment names | Reviewer policy |
+|---|---|---|
+| Independent | `psub3-build` and `psub3-release` | Select independent reviewers and enable GitHub's prevention of self-review. The code also rejects the dispatcher at either gate and the build reviewer at the release gate. |
+| Explicitly authorized solo pilot | `psub3-build-solo` and `psub3-release-solo` | Assign the named pilot operator as the required reviewer. Allow self-review only in these two environments. Set repository variable `PSUB3_SOLO_OPERATOR` to that exact operator's GitHub login for the approved pilot and clear it afterward. The operator must explicitly choose `solo` on dispatch. |
+
+The default mode is `independent`. Each gate requires a separate GitHub environment review. A preparation job records the reviewed values and SHA-256 in the run summary and uploads the request under an immutable artifact ID. Copy its exact `approve <request-id> <sha256>` comment into **Approve and deploy**. The gated job downloads by ID and verifies the request bytes, current run context, and recorded GitHub review. The job fails closed if an environment has no matching approval. Use a fresh dispatch for retries because GitHub's review history is scoped to the run. [GitHub environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) · [GitHub review history](https://docs.github.com/en/rest/actions/workflow-runs#get-the-review-history-for-a-workflow-run)
+
+## Pilot profiles
+
+- **Synthetic** is the default profile and uses Linux runners. It creates a fixture ZIP and success receipt, performs an encrypted round trip with separate throwaway sender and recipient keyrings, and uploads synthetic material. After the second approval, the workflow retrieves that exact artifact, validates its receipt and digests, and stores the approved synthetic ZIP as a test artifact. The throwaway decryption key is discarded after the round trip. The retained encrypted fixture tests transfer integrity.
+- **Windows preflight** only becomes eligible when `PSUB3_ENABLE_WINDOWS_PREFLIGHT` is set to `true` after separate authorization. Set `PSUB3_RECIPIENT_PUBLIC_KEY` to the operator's ASCII-armored OpenPGP public key and `PSUB3_RECIPIENT_FINGERPRINT` to its uppercase full primary-key fingerprint. Keep the private key with the operator outside GitHub. The build request binds the fingerprint and public-key bytes. The runner must have Python 3.11 or newer and GnuPG for orchestration. Neither replaces the pinned CPython bootstrap in the provisioning manifest. The wrapper captures provisioning logs locally, samples free space by volume, repeats provisioning once after installing tools, and encrypts the logs and evidence before upload. A restart request fails the attempt. The Windows profile ends at evidence handoff.
+
+After an authorized Windows preflight, download its encrypted bundle from the run, decrypt it locally with the matching key, and review `disk-and-image.json` alongside provisioning evidence. Compare starting, minimum, and post-provisioning free space by volume and document the proposed sentinel thresholds and reserve before seeking build approval. Review the public workflow output separately for unintended disclosure. Keep approved PSUB0–PSUB2 records as the reference and use the existing PSUB3-C scope for any later CPython build.
+
+## Local verification
+
+From the repository root, run `python3 -B -m unittest discover -s tests -p test_psub3_preflight.py -v` with Python 3.11 or newer and GnuPG. Run `actionlint` to verify the workflow definition. The local fixtures cover approval identity and request binding, stale attempts, artifact integrity, encrypted retrieval and disk sampling with a simulated provisioning child. Native GitHub gate behavior and actual Windows capacity remain pending the separately authorized pilot.
