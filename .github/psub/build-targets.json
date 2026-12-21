@@ -6,10 +6,16 @@
     "runner": "windows-2022",
     "sourceUrl": "https://www.python.org/ftp/python/3.13.18/Python-3.13.18.tar.xz",
     "sourceSha256": "abb0102e6d4ae027509bcb82327d9dd85515b44a3ba8ad538cfc5e9847029f68",
-    "bootstrap": "3.14.10",
+    "bootstrap": "3.14.11",
     "bootstrapArchitecture": "x64",
     "manifestSha256": "299ca415e3b6e50af36ccfa8222078fd45d66a8a3910001b463b0294b1b94326",
     "qualification": {
+      "status": "qualified",
+      "run": "50896971070",
+      "evidence": "documentation/PSUB4-B-HOSTED-QUALIFICATION.md#approved-hosted-result",
+      "bootstrapManifestSha256": "5d895c38204699334eada52bb9fa8f01f3fca7ca53f151fb21fe6cda345c2243"
+    },
+    "baselineQualification": {
       "status": "qualified",
       "run": "50810109686",
       "evidence": "documentation/PSUB3-C-SENTINEL.md#approved-hosted-result"

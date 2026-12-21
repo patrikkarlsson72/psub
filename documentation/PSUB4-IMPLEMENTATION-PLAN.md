@@ -24,9 +24,7 @@ Acceptance requires local checks that an approved version resolves to the record
 
 ## B. Bootstrap qualification
 
-The [3.14.11 bootstrap review](PSUB4-B-BOOTSTRAP-REVIEW.md) records successful local signature verification and the candidate pins. Both official routes passed the approved [native Windows compatibility probes](PSUB4-B-WINDOWS-RESULTS.md). The [candidate-only qualification workflow](../.github/workflows/psub4-bootstrap-qualification.yml) implements the [hosted qualification plan](PSUB4-B-HOSTED-QUALIFICATION.md) and awaits a separately authorized dispatch.
-
-Keep the approved CPython 3.14.10 x64 bootstrap for the initial hosted entry. Track the 3.14.11 bootstrap security review as an open decision. Review official release notes, advisories and distribution provenance, then consider exact interpreter identity, executable and package SHA-256, publisher verification, and the hosted package and local installation routes separately. [Open 3.14.11 follow-up](PSUB3-C-SENTINEL.md#separate-cpython-31411-bootstrap-security-follow-up)
+PSUB4-B is approved for standard 3.13.18 x64 with the pinned 3.14.11 x64 NuGet bootstrap. The operator catalog binds this exact hosted pair to run 50896971070 and its focused upgrade evidence. Local CLI and GUI policy and earlier target approvals retain their scope. The 3.12 and 3.11 hosted pairs remain pending. [Bootstrap review](PSUB4-B-BOOTSTRAP-REVIEW.md) · [Approved hosted result](PSUB4-B-HOSTED-QUALIFICATION.md#approved-hosted-result)
 
 Propose qualification per target, architecture and build mode. Start with existing discovery, helper, venv, pip, TLS and documentation probes. Use an end-to-end build and focused installer checks only where the bootstrap or dependency changes affect an enabled pair. Compare to the approved Build Evidence and record the reason for each new check. Enabling a new pair requires reviewed pins and a qualification record. Keep the prior entry available only while it remains acceptable under the reviewed security policy.
 
@@ -59,4 +57,4 @@ Plan authenticated downloads with entitlement expiry and revocation. Deliver the
 
 ## Review decisions
 
-Review the initial version selection and catalog. Resolve the 3.14.11 security follow-up and agree on the team roles before enabling independent operation. Select storage and signing services only after reviewing their access and cost model. Approve the customer artifact contract and delivery controls before any commercial publication. The later draft steps authorize planning only.
+Review the initial version selection and catalog. Agree on the team roles before enabling independent operation. Select storage and signing services only after reviewing their access and cost model. Approve the customer artifact contract and delivery controls before any commercial publication. The later draft steps authorize planning only.

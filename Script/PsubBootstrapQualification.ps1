@@ -3,17 +3,22 @@
 function Read-PsubBootstrapQualification {
     param([string]$RequestPath)
 
-    $workflow = 'patrikkarlsson72/psub/.github/workflows/psub4-bootstrap-qualification.yml@refs/heads/main'
-    if ($env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_WORKFLOW_REF -cne $workflow -or
-        $env:GITHUB_RUN_ATTEMPT -ne '1' -or $env:PSUB_BOOTSTRAP_QUALIFICATION_ENABLED -cne 'true') {
-        throw 'Bootstrap qualification requires the enabled, first-attempt hosted qualification workflow.'
+    $qualificationWorkflow = 'patrikkarlsson72/psub/.github/workflows/psub4-bootstrap-qualification.yml@refs/heads/main'
+    $operatorWorkflow = 'patrikkarlsson72/psub/.github/workflows/psub4-build.yml@refs/heads/main'
+    $operator = $env:GITHUB_WORKFLOW_REF -ceq $operatorWorkflow -and $env:PSUB_SENTINEL_ENABLED -ceq 'true'
+    $qualification = $env:GITHUB_WORKFLOW_REF -ceq $qualificationWorkflow -and
+        $env:PSUB_BOOTSTRAP_QUALIFICATION_ENABLED -ceq 'true'
+    if ($env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_RUN_ATTEMPT -ne '1' -or
+        -not ($operator -or $qualification)) {
+        throw 'Pinned NuGet bootstrap requires an enabled, first-attempt hosted build workflow.'
     }
     if ($env:PSUB_REQUEST_SHA -notmatch '^[a-f0-9]{64}$' -or
         (Get-FileHash -LiteralPath $RequestPath -Algorithm SHA256).Hash -ne $env:PSUB_REQUEST_SHA) {
         throw 'Bootstrap qualification request SHA-256 mismatch.'
     }
     $request = Get-Content -LiteralPath $RequestPath -Raw | ConvertFrom-Json
-    if ($request.profile -cne 'windows-bootstrap-qualification' -or $request.gate -cne 'build' -or
+    $profile = if ($operator) { 'windows-sentinel' } else { 'windows-bootstrap-qualification' }
+    if ($request.profile -cne $profile -or $request.gate -cne 'build' -or
         $request.ref -cne 'refs/heads/main' -or $request.id -cne "${env:GITHUB_RUN_ID}-1-build" -or
         $request.attempt -ne 1 -or $request.commit -cne $env:GITHUB_SHA -or
         $request.targetVersion -cne '3.13.18' -or $request.architecture -cne 'x64' -or
@@ -25,6 +30,11 @@ function Read-PsubBootstrapQualification {
     $manifestPath = Join-Path $provisioning 'windows-build-tools.json'
     $candidatePath = Join-Path $provisioning 'bootstrap-3.14.11-candidate.json'
     $pins = $request.bootstrapQualification
+    if ($operator -and ($request.qualification.status -cne 'qualified' -or
+        $request.qualification.run -cne '50896971070' -or
+        $request.qualification.bootstrapManifestSha256 -cne $pins.candidateSha256)) {
+        throw 'The operator request does not match the approved NuGet qualification.'
+    }
     if ((Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash -ne $request.manifestSha256 -or
         (Get-FileHash -LiteralPath $candidatePath -Algorithm SHA256).Hash -ne $pins.candidateSha256) {
         throw 'Bootstrap qualification manifest SHA-256 mismatch.'

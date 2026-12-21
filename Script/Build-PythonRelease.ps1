@@ -46,7 +46,7 @@ param(
     [ValidateRange(1, 86400)]
     [int]$StageTimeoutSeconds = 7200,
 
-    # Request bound to the dedicated hosted bootstrap qualification invocation.
+    # Hosted request binding the pinned NuGet bootstrap.
     [string]$BootstrapQualificationRequest = ""
 )
 
@@ -773,7 +773,7 @@ try {
         }
     }
     if ($qualification) {
-        Write-Info "Hosted qualification only for CPython $targetVersion x64 with $($bootstrap.Version)."
+        Write-Info "Approved hosted request for CPython $targetVersion x64 with $($bootstrap.Version)."
     } else {
         Write-Info $compatibility.Message
     }
