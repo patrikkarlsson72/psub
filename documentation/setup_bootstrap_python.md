@@ -9,7 +9,7 @@ Bootstrap Python is the installed CPython interpreter that runs build helpers an
 | Final Windows CPython 3.14.10 x64 | CPython 3.12.16 and standard CPython 3.13.18 x64 in archive and manual builds. CPython 3.11.18 in manual builds, based on the helper and HTML documentation checks. |
 | Final Windows CPython 3.10.x or 3.12.x, x86 or x64 | Existing paths for CPython 3.11.x and 3.12.x. Archive builds require a final target. CPython 3.10.x is available for legacy manual builds. |
 
-The 3.13 qualification covers the exact pair above. The build also checks the app-local Visual C++ runtime version used in the installer. Python 3.10 is end-of-life and excluded from mandatory qualification. [PSUB2-D results](PSUB2-D-RESULTS.md) · [Visual C++ runtime prerequisite](release_runbook.md#preflight-checks) · [Python version status](https://devguide.python.org/versions/)
+The 3.13 qualification covers the exact pair above. The build also checks the app-local Visual C++ runtime version used in the installer. Python 3.10 is end-of-life and excluded from mandatory qualification. [PSUB2-D results](PSUB2-D-RESULTS.md) · [Visual C++ runtime prerequisite](release_runbook.md#visual-c-runtime-for-cpython-31318-x64) · [Python version status](https://devguide.python.org/versions/)
 
 ## Select an executable
 

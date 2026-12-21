@@ -66,9 +66,22 @@ The manual workflow uses the supplied tree and its venv. The target comes from `
 - Windows SDK available (10.0.19041.0 or later; Windows 10 SDK or Windows 11 SDK)
 - Record the actual SDK version used if PSUB falls forward to a newer installed version
 
-The standard 3.13.18 x64 build requires the app-local `vcruntime140.dll` and `vcruntime140_1.dll` at file version `14.51.36247.0` or later. PSUB checks the build input and the versions packaged in `exe.msi`. If Visual Studio supplies an older runtime, set the process environment variable `VCRedistDir` to an official Visual Studio redistributable root containing both DLLs under one `x64\Microsoft.VC*.CRT` directory. Set it in the shell that starts the CLI or GUI. [Visual C++ redistributable files](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files) · [PSUB2-D results](PSUB2-D-RESULTS.md)
-
 If the source tree comes from an extracted `python.org` archive rather than a Git checkout, Git-related warnings from CPython build steps can be expected and are not automatically build failures.
+
+### Visual C++ runtime for CPython 3.13.18 x64
+
+The standard 3.13.18 x64 build requires the app-local `vcruntime140.dll` and `vcruntime140_1.dll` at file version `14.51.36247.0` or later. PSUB checks both DLLs before compilation and checks their versions again in `exe.msi`. An explicit process-level `VCRedistDir` takes precedence over Visual Studio's `VCToolsRedistDir`. The selected root must contain one matching `x64\Microsoft.VC*.CRT` directory. [Visual C++ redistributable files](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files) · [PSUB2-D results](PSUB2-D-RESULTS.md)
+
+To reproduce the qualified runtime input when the Visual Studio default is older, use the Microsoft stable catalog package `Microsoft.VC.14.52.CRT.Redist.X64.base`, version `14.52.37029`. The [pinned Microsoft VSIX](https://download.visualstudio.microsoft.com/download/pr/aad09a18-fd5d-45d3-91e5-9fc87e932d9f/40d09d7e3ee369b84c7fb47cb76e773c54f2614e24d72fbcbf38a3821f67f86b/Microsoft.VC.14.52.CRT.Redist.X64.base.vsix) has SHA-256 `40d09d7e3ee369b84c7fb47cb76e773c54f2614e24d72fbcbf38a3821f67f86b`. [Visual Studio stable catalog](https://aka.ms/vs/stable/channel)
+
+1. Verify the VSIX with `Get-FileHash -Algorithm SHA256` before opening it as a ZIP archive. Extract the two DLLs from `Contents/VC/Redist/MSVC/14.52.37025/x64/Microsoft.VC145.CRT/` into `x64\Microsoft.VC145.CRT\` under a dedicated build storage root.
+2. Verify both file hashes below. Use `Get-AuthenticodeSignature` on each DLL and confirm status `Valid` and a Microsoft signer. Both DLLs have file version `14.52.37029.0`. The archive directory name identifies the redist layout.
+3. Set `$env:VCRedistDir` to the build storage root above `x64` in the same PowerShell session that starts the CLI or GUI. In the build log, confirm that both `VC runtime` lines show `14.52.37029.0` when reproducing the qualification.
+
+| File | Qualified SHA-256 |
+|---|---|
+| `vcruntime140.dll` | `eb1ee979bf02324712346e5bdbfc59c785388bc50d18cc2688aae4b0734915a0` |
+| `vcruntime140_1.dll` | `a14b4a42a2c6df04d6d53a8340816023d953406f7f3d94996c7cab30c414ff63` |
 
 ## Known issues and fixes
 

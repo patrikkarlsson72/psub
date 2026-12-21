@@ -96,7 +96,7 @@ This collects build metadata, `pip freeze`, SHA256 checksums for the release art
 ## Target versions
 
 - Python 3.11 and 3.12 use the existing Windows x64 build paths.
-- Standard CPython 3.13.18 x64 is qualified for unattended archive and manual source-directory builds with Python.org CPython 3.14.10 x64. [Visual C++ runtime prerequisite](documentation/release_runbook.md#preflight-checks) · [Qualification results](documentation/PSUB2-D-RESULTS.md)
+- Standard CPython 3.13.18 x64 is qualified for unattended archive and manual source-directory builds with Python.org CPython 3.14.10 x64. [Visual C++ runtime prerequisite](documentation/release_runbook.md#visual-c-runtime-for-cpython-31318-x64) · [Qualification results](documentation/PSUB2-D-RESULTS.md)
 - Python 3.10 is legacy/EOL. The manual source-directory workflow remains available and 3.10 is outside mandatory qualification. [Python version status](https://devguide.python.org/versions/)
 
 ## License

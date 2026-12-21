@@ -4,7 +4,7 @@
 
 PSUB0-A and PSUB0-B are complete on development branch `codex/psub-modernization`, based on reviewed main commit `41122ce2ce37478a8517015539cf121659e80a4f`. **PSUB1 is closed.** The baseline, provisioning, static artifact validation and PSUB1-C2 installer validation have been approved.
 
-The PSUB2 implementation plan and steps A through C are approved, including the Windows PowerShell 5.1 qualification and the unattended 3.12.16 x64 reference build. PSUB2-D is ready for review. The shared policy enables standard CPython 3.13.18 x64 with Python.org CPython 3.14.10 x64 following successful build and installer qualification. Python 3.10 is legacy/EOL and outside mandatory qualification. [PSUB2 plan](documentation/PSUB2-IMPLEMENTATION-PLAN.md) · [PSUB2-B/C qualification](documentation/PSUB2-BC-WINDOWS-QUALIFICATION.md) · [PSUB2-D results](documentation/PSUB2-D-RESULTS.md) · [Python version status](https://devguide.python.org/versions/)
+The PSUB2 implementation plan and steps A through D are approved. PSUB2-E completed the final regression checks and is ready for final review. The qualified 3.12.16 x64 reference and standard 3.13.18 x64 build both used Python.org CPython 3.14.10 x64. Python 3.10 is legacy/EOL and outside mandatory qualification. [PSUB2 plan](documentation/PSUB2-IMPLEMENTATION-PLAN.md) · [PSUB2-B/C qualification](documentation/PSUB2-BC-WINDOWS-QUALIFICATION.md) · [PSUB2-D results](documentation/PSUB2-D-RESULTS.md) · [PSUB2-E final review](documentation/PSUB2-E-FINAL-REVIEW.md) · [Python version status](https://devguide.python.org/versions/)
 
 The [PSUB0 technical audit](documentation/PSUB0-TECHNICAL-AUDIT.md) is the baseline for review. It includes the audited checkout and commit, complete Windows build flow, prioritized findings, execution options, proposed regression tests, and decisions still needed. Enterprise deployment qualification and hosted-runner capacity measurements are pending.
 
@@ -19,7 +19,7 @@ The [PSUB1-C2 results](documentation/PSUB1-C2-RESULTS.md) record checksum verifi
 ## Architecture and review priorities
 
 - The existing PowerShell CLI drives CPython's Windows compiler and packaging steps. The PowerShell operator UI launches the same CLI. The public landing page has its own build and test path.
-- Review the PSUB2-D Windows qualification, including the Visual C++ runtime requirement and the upgrade from Python.org CPython 3.13.17 x64. [PSUB2-D results](documentation/PSUB2-D-RESULTS.md)
+- Review PSUB2-E's acceptance evidence, including equivalence to the qualified Windows code and reproducibility of the 3.13.18 Visual C++ runtime input. [PSUB2-E final review](documentation/PSUB2-E-FINAL-REVIEW.md)
 - Use the PSUB1-C1 and PSUB2 Windows qualification measurements when selecting a hosted runner.
 - The technical review needs the enterprise artifact and signing policy, upgrade and target Windows requirements, and approved egress and package sources. [Audit open questions](documentation/PSUB0-TECHNICAL-AUDIT.md#open-questions-and-blockers)
 
