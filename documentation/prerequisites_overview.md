@@ -11,7 +11,7 @@ Before starting a build, ensure you have:
   - MSVC toolchains (x64/x86, ARM64)
 - `Visual Studio 2019` remains supported as a compatibility fallback
 - `Windows SDK` version 10.0.19041.0 or later (Windows 10 SDK or Windows 11 SDK)
-- `Bootstrap Python` (3.10 or 3.12, not 3.13)
+- `Bootstrap Python` for the selected target ([version policy](setup_bootstrap_python.md))
 - `Git for Windows` (recommended for repo operations and build metadata, but not required to start PSUB)
 - `.NET Framework 3.5` (includes .NET 2.0 and 3.0, required for legacy WiX/MSI flows such as Python 3.10)
 - `CPython source code` (extracted to a local directory)
@@ -54,7 +54,7 @@ The PSUB web UI prerequisites checker should verify:
 - Visual Studio 2019 or 2022 is installed
 - Required MSVC toolchains are present
 - Windows SDK is installed
-- Bootstrap Python (3.10 or 3.12) is available
+- A compatible bootstrap Python is available for the selected target
 - .NET Framework 3.5 is enabled when legacy WiX/MSI build path is used
 
 Note: Git detection is automated in the UI and shown as recommended, but it does not block the overall readiness check.
@@ -76,7 +76,7 @@ Recommended installation order:
 
 1. Install Visual Studio 2022 Professional with required components
 2. Verify Windows SDK is installed (usually included with VS)
-3. Install Bootstrap Python (3.10 or 3.12)
+3. Install a [compatible bootstrap Python](setup_bootstrap_python.md)
 4. Install Git for Windows (recommended)
 5. Enable .NET Framework 3.5 in Windows Features
 6. Extract CPython source code
@@ -89,7 +89,7 @@ If you encounter issues:
 1. Check the setup guide for the component that is failing
 2. Review "Common Issues" in each guide
 3. Verify all components are installed in expected locations
-4. Ensure you are using supported versions (VS 2022/2019, Python 3.10/3.12)
+4. Check the Visual Studio version and the [bootstrap/target pair](setup_bootstrap_python.md)
 5. For Python 3.10 builds, ensure the documentation/CHM path can complete so `doc.msi` is generated
 
 ## Next Steps

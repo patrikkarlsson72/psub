@@ -7,8 +7,15 @@ param(
     [string]$ReleaseRoot = "C:\python-releases",
     [string]$ReleaseDir = "",
     [string]$BootstrapPython = "",
-    [string]$VenvName = "doc-venv"
+    [string]$VenvName = "doc-venv",
+    [switch]$RequireDocumentationVersions,
+    [string]$ReleaseZip = "",
+    [string]$PublishedReleaseDir = "",
+    [string]$SourceVerificationPath = "",
+    [string]$ArtifactValidationPath = ""
 )
+
+. (Join-Path $PSScriptRoot "PythonVersionPolicy.ps1")
 
 $ErrorActionPreference = "Stop"
 
@@ -43,7 +50,12 @@ function Get-CommandOutputOrEmpty {
     )
 
     try {
-        return ((& $Command @Arguments 2>&1) | Out-String).Trim()
+        $ErrorActionPreference = "Continue"
+        $output = & $Command @Arguments 2>$null
+        if ($LASTEXITCODE -eq 0) {
+            return ($output | Out-String).Trim()
+        }
+        return ""
     } catch {
         return ""
     }
@@ -65,6 +77,7 @@ function Get-LatestReleaseDirectory {
 
     $resolvedRoot = Resolve-RequiredPath -Path $Root -Label "ReleaseRoot"
     $latest = Get-ChildItem -LiteralPath $resolvedRoot -Directory |
+        Where-Object { $_.Name -ne ".psub-work" -and -not (Test-Path -LiteralPath (Join-Path $_.FullName "artifacts") -PathType Container) } |
         Sort-Object LastWriteTime -Descending |
         Select-Object -First 1
 
@@ -75,35 +88,6 @@ function Get-LatestReleaseDirectory {
     return $latest.FullName
 }
 
-function Get-PatchlevelVersion {
-    param([string]$SourceRoot)
-
-    $patchlevelPath = Join-Path $SourceRoot "Include\patchlevel.h"
-    if (-not (Test-Path -LiteralPath $patchlevelPath)) {
-        return ""
-    }
-
-    $content = Get-Content -LiteralPath $patchlevelPath -Raw
-    $major = ([regex]::Match($content, '#define\s+PY_MAJOR_VERSION\s+(\d+)')).Groups[1].Value
-    $minor = ([regex]::Match($content, '#define\s+PY_MINOR_VERSION\s+(\d+)')).Groups[1].Value
-    $micro = ([regex]::Match($content, '#define\s+PY_MICRO_VERSION\s+(\d+)')).Groups[1].Value
-    $level = ([regex]::Match($content, '#define\s+PY_RELEASE_LEVEL\s+(PY_RELEASE_LEVEL_[A-Z]+)')).Groups[1].Value
-    $serial = ([regex]::Match($content, '#define\s+PY_RELEASE_SERIAL\s+(\d+)')).Groups[1].Value
-
-    if (-not $major -or -not $minor -or -not $micro) {
-        return ""
-    }
-
-    $suffix = switch ($level) {
-        "PY_RELEASE_LEVEL_ALPHA" { "a$serial" }
-        "PY_RELEASE_LEVEL_BETA" { "b$serial" }
-        "PY_RELEASE_LEVEL_GAMMA" { "rc$serial" }
-        default { "" }
-    }
-
-    return "$major.$minor.$micro$suffix"
-}
-
 function Get-PipFreezeOutput {
     param([string]$PythonPath)
 
@@ -111,7 +95,7 @@ function Get-PipFreezeOutput {
         return ""
     }
 
-    return Get-CommandOutputOrEmpty -Command $PythonPath -Arguments @("-m", "pip", "freeze")
+    return Get-CommandOutputOrEmpty -Command $PythonPath -Arguments @("-m", "pip", "freeze", "--all")
 }
 
 function ConvertTo-HtmlSafeText {
@@ -143,7 +127,24 @@ $resolvedReleaseDir = if ($ReleaseDir) {
     Get-LatestReleaseDirectory -Root $resolvedReleaseRoot
 }
 
-$releaseZipPath = "$resolvedReleaseDir.zip"
+$strict = [bool]($SourceVerificationPath -or $ArtifactValidationPath -or $PublishedReleaseDir)
+$sourceVerification = $artifactValidation = $null
+$sourceVersion = (Get-PsubSourceVersion -SourceRoot $resolvedSourcePath).Version
+if ($strict) {
+    $sourceVerification = Get-Content -LiteralPath $SourceVerificationPath -Raw | ConvertFrom-Json
+    $artifactValidation = Get-Content -LiteralPath $ArtifactValidationPath -Raw | ConvertFrom-Json
+    if ($sourceVerification.verification -ne "sha256-matched" -or
+        $sourceVerification.actualSha256 -notmatch '^[a-f0-9]{64}$' -or
+        $sourceVerification.actualSha256 -ne $sourceVerification.expectedSha256 -or
+        $sourceVerification.sourcePath -ne $resolvedSourcePath -or $sourceVerification.version -ne $sourceVersion -or
+        -not $sourceVerification.runKey -or $artifactValidation.runKey -ne $sourceVerification.runKey -or
+        $artifactValidation.targetVersion -ne $sourceVersion -or $artifactValidation.architecture -ne "x64" -or
+        -not $artifactValidation.externalPayloads -or -not $PublishedReleaseDir -or -not $ReleaseZip) {
+        throw "The validated source, staged artifact and publication records do not agree."
+    }
+}
+
+$releaseZipPath = if ($ReleaseZip) { Resolve-RequiredPath -Path $ReleaseZip -Label "ReleaseZip" } else { "$resolvedReleaseDir.zip" }
 if (-not (Test-Path -LiteralPath $releaseZipPath)) {
     $candidateZip = Get-ChildItem -LiteralPath $resolvedReleaseRoot -File -Filter "*.zip" |
         Where-Object { $_.BaseName -eq (Split-Path -Leaf $resolvedReleaseDir) } |
@@ -152,6 +153,13 @@ if (-not (Test-Path -LiteralPath $releaseZipPath)) {
 }
 
 $evidenceDir = Join-Path $resolvedReleaseDir "_evidence"
+$previousMetadata = Join-Path $evidenceDir "build-metadata.json"
+if (-not $strict -and (Test-Path -LiteralPath $previousMetadata -PathType Leaf)) {
+    $previous = Get-Content -LiteralPath $previousMetadata -Raw | ConvertFrom-Json
+    if ($previous.SourceVerification) {
+        throw "Keep the original Build Evidence for a validated release: '$previousMetadata'."
+    }
+}
 if (-not (Test-Path -LiteralPath $evidenceDir)) {
     New-Item -ItemType Directory -Path $evidenceDir -Force | Out-Null
 }
@@ -183,8 +191,8 @@ $venvPythonVersion = if (Test-Path -LiteralPath $venvPythonPath) {
     ""
 }
 
-$pipVersion = if (Test-Path -LiteralPath $pipPath) {
-    Get-CommandOutputOrEmpty -Command $pipPath -Arguments @("--version")
+$pipVersion = if (Test-Path -LiteralPath $venvPythonPath) {
+    Get-CommandOutputOrEmpty -Command $venvPythonPath -Arguments @("-m", "pip", "--version")
 } else {
     ""
 }
@@ -196,17 +204,43 @@ $sphinxVersion = if (Test-Path -LiteralPath $sphinxBuildPath) {
 }
 
 $pipFreeze = Get-PipFreezeOutput -PythonPath $venvPythonPath
+if (($strict -or $RequireDocumentationVersions) -and (-not $bootstrapVersion -or -not $venvPythonVersion -or
+    -not $pipVersion -or -not $sphinxVersion -or -not $pipFreeze)) {
+    throw "Required version probes or package inventory for the documentation venv are missing."
+}
 
 $artifactFiles = Get-ChildItem -LiteralPath $resolvedReleaseDir -Recurse -File |
-    Where-Object { $_.FullName -notlike "$evidenceDir*" }
+    Where-Object { -not $_.FullName.StartsWith("$evidenceDir\", [StringComparison]::OrdinalIgnoreCase) }
 
+$recordedReleaseDir = if ($strict) { $PublishedReleaseDir } else { $resolvedReleaseDir }
+$recordedReleaseZip = if ($strict) {
+    Join-Path (Split-Path -Parent $PublishedReleaseDir) (Split-Path -Leaf $releaseZipPath)
+} else {
+    $releaseZipPath
+}
 $artifactHashes = @()
+if ($strict -and @($artifactFiles).Count -ne @($artifactValidation.artifactSha256.PSObject.Properties).Count) {
+    throw "Artifact inventory changed after ZIP verification."
+}
 foreach ($file in $artifactFiles) {
-    $artifactHashes += [pscustomobject](Get-FileHashTable -Path $file.FullName)
+    $entry = Get-FileHashTable -Path $file.FullName
+    if ($strict) {
+        $hash = $artifactValidation.artifactSha256.PSObject.Properties[$file.Name]
+        if (-not $hash -or $hash.Value -ne $entry.SHA256) {
+            throw "Artifact changed after ZIP verification: '$($file.FullName)'."
+        }
+        $entry.Path = Join-Path $recordedReleaseDir $file.Name
+    }
+    $artifactHashes += [pscustomobject]$entry
 }
 
 if ($releaseZipPath -and (Test-Path -LiteralPath $releaseZipPath)) {
-    $artifactHashes += [pscustomobject](Get-FileHashTable -Path $releaseZipPath)
+    $entry = Get-FileHashTable -Path $releaseZipPath
+    if ($strict -and $entry.SHA256 -ne $artifactValidation.zipSha256) {
+        throw "Release ZIP changed after verification."
+    }
+    $entry.Path = $recordedReleaseZip
+    $artifactHashes += [pscustomobject]$entry
 }
 
 $metadata = [ordered]@{
@@ -217,10 +251,12 @@ $metadata = [ordered]@{
     RepoCommit = $repoCommit
     RepoDirty = [bool]($repoStatus)
     SourcePath = $resolvedSourcePath
-    SourceVersion = (Get-PatchlevelVersion -SourceRoot $resolvedSourcePath)
+    SourceVersion = $sourceVersion
+    SourceVerification = $sourceVerification
+    ArtifactValidation = $artifactValidation
     ReleaseRoot = $resolvedReleaseRoot
-    ReleaseDir = $resolvedReleaseDir
-    ReleaseZip = $releaseZipPath
+    ReleaseDir = $recordedReleaseDir
+    ReleaseZip = $recordedReleaseZip
     BootstrapPythonPath = $bootstrapPythonResolved
     BootstrapPythonVersion = $bootstrapVersion
     VenvPath = $venvPath
@@ -240,13 +276,14 @@ $hashesPath = Join-Path $evidenceDir "artifact-sha256.txt"
 $summaryPath = Join-Path $evidenceDir "summary.txt"
 $summaryHtmlPath = Join-Path $evidenceDir "summary.html"
 
-$metadata | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $metadataPath -Encoding ASCII
+$encoding = if ($strict) { "UTF8" } else { "ASCII" }
+$metadata | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $metadataPath -Encoding $encoding
 $pipFreeze | Set-Content -LiteralPath $pipFreezePath -Encoding ASCII
 
 $hashLines = foreach ($entry in $artifactHashes) {
     "{0}  {1}" -f $entry.SHA256, $entry.Path
 }
-$hashLines | Set-Content -LiteralPath $hashesPath -Encoding ASCII
+$hashLines | Set-Content -LiteralPath $hashesPath -Encoding $encoding
 
 $summary = @(
     "PSUB Build Evidence"
@@ -260,11 +297,12 @@ $summary = @(
     "VenvPythonVersion: $($metadata.VenvPythonVersion)"
     "PipVersion: $($metadata.PipVersion)"
     "SphinxVersion: $($metadata.SphinxVersion)"
-    "HashFile: $hashesPath"
-    "PipFreezeFile: $pipFreezePath"
-    "MetadataFile: $metadataPath"
+    "SourceArchiveSHA256: $($sourceVerification.actualSha256)"
+    "HashFile: artifact-sha256.txt"
+    "PipFreezeFile: pip-freeze.txt"
+    "MetadataFile: build-metadata.json"
 )
-$summary | Set-Content -LiteralPath $summaryPath -Encoding ASCII
+$summary | Set-Content -LiteralPath $summaryPath -Encoding $encoding
 
 $artifactCount = @($artifactHashes).Count
 $releaseDirName = Split-Path -Leaf $resolvedReleaseDir
@@ -538,7 +576,7 @@ $evidenceLinksHtml
 </html>
 "@
 
-$summaryHtml | Set-Content -LiteralPath $summaryHtmlPath -Encoding ASCII
+$summaryHtml | Set-Content -LiteralPath $summaryHtmlPath -Encoding $encoding
 
 Write-Host "[OK] Evidence written to $evidenceDir" -ForegroundColor Green
 Write-Host "[INFO] Summary: $summaryPath" -ForegroundColor Cyan
