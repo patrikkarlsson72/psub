@@ -24,7 +24,7 @@ Acceptance requires local checks that an approved version resolves to the record
 
 ## B. Bootstrap qualification
 
-The [3.14.11 bootstrap review](PSUB4-B-BOOTSTRAP-REVIEW.md) records successful local signature verification for both official distributions, the candidate pins and the proposed qualification order. Native Windows compatibility and build qualification remain pending.
+The [3.14.11 bootstrap review](PSUB4-B-BOOTSTRAP-REVIEW.md) records successful local signature verification and the candidate pins. Both official routes passed the approved [native Windows compatibility probes](PSUB4-B-WINDOWS-RESULTS.md). The [candidate-only qualification workflow](../.github/workflows/psub4-bootstrap-qualification.yml) implements the [hosted qualification plan](PSUB4-B-HOSTED-QUALIFICATION.md) and awaits a separately authorized dispatch.
 
 Keep the approved CPython 3.14.10 x64 bootstrap for the initial hosted entry. Track the 3.14.11 bootstrap security review as an open decision. Review official release notes, advisories and distribution provenance, then consider exact interpreter identity, executable and package SHA-256, publisher verification, and the hosted package and local installation routes separately. [Open 3.14.11 follow-up](PSUB3-C-SENTINEL.md#separate-cpython-31411-bootstrap-security-follow-up)
 

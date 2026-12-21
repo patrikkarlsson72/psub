@@ -3,6 +3,7 @@
 $ErrorActionPreference = 'Stop'
 $repository = Split-Path -Parent $PSScriptRoot
 . (Join-Path $repository 'provisioning/PsubHostedBootstrap.ps1')
+. (Join-Path $repository 'Script/PsubBootstrapQualification.ps1')
 $manifest = Get-Content -LiteralPath (Join-Path $repository 'provisioning/windows-build-tools.json') -Raw | ConvertFrom-Json
 $root = Join-Path ([IO.Path]::GetTempPath()) "PSUB bootstrap $([guid]::NewGuid().ToString('N'))"
 $null = New-Item -ItemType Directory -Path $root
@@ -19,7 +20,7 @@ function Test-PsubProvisioningBootstrap([string]$Path, [string]$ExpectedVersion)
 }
 
 function Get-VerifiedArtifact($Artifact) {
-    if ($Artifact.file -ne 'python.3.14.10.nupkg') { throw 'Expected the pinned NuGet package.' }
+    if ($Artifact.file -ne $script:expectedPackage) { throw 'Expected the pinned NuGet package.' }
     $script:verifiedPackageCalls++
     if ($script:rejectPackage) { throw 'SHA-256 mismatch for fixture package.' }
     return $package
@@ -34,6 +35,7 @@ function Assert-Selection($Actual, $Path, $Action, $Source) {
 try {
     $script:verifiedPackageCalls = 0
     $script:rejectPackage = $false
+    $script:expectedPackage = 'python.3.14.10.nupkg'
     $env:RUNNER_TOOL_CACHE = Join-Path $root 'toolcache'
     $installed = Join-Path $root 'installed/python.exe'
     $cached = Join-Path $env:RUNNER_TOOL_CACHE 'Python/3.14.10/x64/python.exe'
@@ -71,6 +73,34 @@ try {
     Assert-Selection (Get-PsubHostedBootstrap @options) $isolated 'already-compliant' 'nuget'
     if ($script:verifiedPackageCalls -ne 3) { throw 'NuGet reuse should reverify the package.' }
     if ([IO.File]::ReadAllText($installed) -ne '3.14.11') { throw 'Hosted provisioning changed the runner Python.' }
+
+    $candidate = [pscustomobject]@{
+        version = '3.14.11'
+        architecture = 'x64'
+        installer = $manifest.python.installer
+        hostedPackage = @{ file = 'python.3.14.11.nupkg' }
+        pythonExeSha256 = ''
+        pythonDllSha256 = '0' * 64
+    }
+    $script:expectedPackage = $candidate.hostedPackage.file
+    $fixturePython = Join-Path $packageSource 'tools/python.exe'
+    $fixtureDll = Join-Path $packageSource 'tools/python314.dll'
+    [IO.File]::WriteAllText($fixturePython, '3.14.11')
+    [IO.File]::WriteAllText($fixtureDll, 'fixture DLL')
+    $candidate.pythonExeSha256 = (Get-FileHash -LiteralPath $fixturePython -Algorithm SHA256).Hash
+    $package = Join-Path $root $script:expectedPackage
+    [IO.Compression.ZipFile]::CreateFromDirectory($packageSource, $package)
+    $candidateOptions = @{ InstalledPath = $installed; Python = $candidate; WorkRoot = $work; TempPath = (Join-Path $root 'reject'); NuGetOnly = $true }
+    try {
+        $null = Get-PsubHostedBootstrap @candidateOptions
+        throw 'Bootstrap qualification accepted a mismatched runtime.'
+    } catch {
+        if ($_.Exception.Message -ne 'Bootstrap qualification executable or DLL SHA-256 mismatch.') { throw }
+    }
+    $candidate.pythonDllSha256 = (Get-FileHash -LiteralPath $fixtureDll -Algorithm SHA256).Hash
+    $candidateOptions.TempPath = Join-Path $root 'accept'
+    $candidatePath = Join-Path $work 'python-nuget-3.14.11-x64/tools/python.exe'
+    Assert-Selection (Get-PsubHostedBootstrap @candidateOptions) $candidatePath 'extract' 'nuget'
 
     Write-Output 'PSUB hosted bootstrap fixtures passed.'
 } finally {

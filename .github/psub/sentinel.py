@@ -10,7 +10,7 @@ import sys
 from urllib.request import urlopen
 from zipfile import ZipFile
 
-from approval import digest
+from approval import BOOTSTRAP_QUALIFICATION, digest, request_record, verified_record
 from payload import gpg, import_recipient
 from preflight import (PreflightError, check_disk, measured_command, preflight,
                        sample_disk, stage, windows_command, windows_environment)
@@ -128,6 +128,15 @@ def build_candidate(request, root, report, volumes, provisioned):
                 or digest(python) != bootstrap["sha256"].lower()
                 or provisioned["sdkVersion"] != config["sdk"]):
             raise PreflightError("provisioned bootstrap or SDK did not match the approved request")
+        if request["profile"] == BOOTSTRAP_QUALIFICATION:
+            pins = request["bootstrapQualification"]
+            if (bootstrap["source"] != "nuget" or bootstrap["sha256"].lower() != pins["pythonExeSha256"]
+                    or digest(python.with_name("python314.dll")) != pins["pythonDllSha256"]
+                    or provisioned.get("bootstrapQualificationSha256", "").lower() != pins["candidateSha256"]
+                    or not any(item["sha256"].lower() == pins["package"]["sha256"]
+                               and item["file"] == pins["package"]["file"]
+                               for item in provisioned["artifacts"])):
+                raise PreflightError("provisioning did not use the approved NuGet qualification bootstrap")
     with stage("source and CRT verification"):
         source = verify_source(request, root)
         crt_directory = extract_crt(request, root)
@@ -152,6 +161,8 @@ def build_candidate(request, root, report, volumes, provisioned):
             "-ReleaseRoot", str(release_root), "-BuildId", request["id"], "-LogPath", str(log),
             "-StatusPath", str(receipt),
         ]
+        if request["profile"] == BOOTSTRAP_QUALIFICATION:
+            command += ["-BootstrapQualificationRequest", str(logs / "bootstrap-qualification.json")]
         report["build"] = measured_command(command, env, logs / "build-console.log", volumes,
                                            sample_memory=available_memory)
         if report["build"]["exitCode"]:
@@ -167,9 +178,14 @@ def build_candidate(request, root, report, volumes, provisioned):
 if __name__ == "__main__":
     try:
         approval, encrypted = map(Path, sys.argv[1:])
-        if os.environ.get("PSUB_SENTINEL_ENABLED") != "true":
+        if os.environ.get("PSUB_PROFILE") == BOOTSTRAP_QUALIFICATION:
+            record = verified_record(approval, os.environ["PSUB_REQUEST_SHA"], request_record(os.environ, "build"))
+        elif os.environ.get("PSUB_SENTINEL_ENABLED") != "true":
             raise PreflightError("Windows sentinel is disabled")
-        record = json.loads(approval.read_text(encoding="utf-8"))
+        else:
+            record = json.loads(approval.read_text(encoding="utf-8"))
+            if record["profile"] != "windows-sentinel":
+                raise PreflightError("Windows sentinel request required")
         preflight(record, encrypted, build_candidate=build_candidate)
         print("Sentinel candidate validated and encrypted for qualification.")
     except Exception:

@@ -1,0 +1,25 @@
+name: PSUB4 bootstrap qualification
+
+on:
+  workflow_dispatch:
+    inputs:
+      approval:
+        description: Reviewer policy (Solo requires individual authorization)
+        type: choice
+        options:
+          - independent
+          - solo
+        default: independent
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  qualify-bootstrap:
+    uses: ./.github/workflows/psub4-build.yml
+    with:
+      bootstrap_qualification: true
+      approval: ${{ inputs.approval }}
+    secrets:
+      PSUB3_RECIPIENT_PUBLIC_KEY: ${{ secrets.PSUB3_RECIPIENT_PUBLIC_KEY }}

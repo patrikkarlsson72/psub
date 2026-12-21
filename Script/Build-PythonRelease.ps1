@@ -44,7 +44,10 @@ param(
 
     # Wall-clock limit for each native command, including output capture
     [ValidateRange(1, 86400)]
-    [int]$StageTimeoutSeconds = 7200
+    [int]$StageTimeoutSeconds = 7200,
+
+    # Request bound to the dedicated hosted bootstrap qualification invocation.
+    [string]$BootstrapQualificationRequest = ""
 )
 
 . (Join-Path $PSScriptRoot "PythonVersionPolicy.ps1")
@@ -687,6 +690,17 @@ try {
     }
     if ($Unattended -and -not $CaptureEvidence) { throw "Unattended builds require evidence capture." }
     if (-not $Unattended -and ($ArchivePath -or $ExpectedSha256)) { throw "Archive inputs require -Unattended." }
+    $qualification = $null
+    if ($BootstrapQualificationRequest) {
+        if (-not $Unattended) { throw 'Bootstrap qualification requires an unattended build.' }
+        . (Join-Path $PSScriptRoot "PsubBootstrapQualification.ps1")
+        $qualification = Read-PsubBootstrapQualification -RequestPath $BootstrapQualificationRequest
+        if ($BuildId -cne $qualification.Request.id -or $ExpectedSha256 -ne $qualification.Request.sourceSha256 -or
+            $WinSdkVersion -cne $qualification.Request.sentinel.sdk) {
+            throw 'Build arguments do not match the bootstrap qualification request.'
+        }
+        Test-PsubBootstrapQualificationFiles -Path $BootstrapPython -Candidate $qualification.Candidate
+    }
 
     if ([string]::IsNullOrWhiteSpace($ReleaseRoot)) {
         throw "ReleaseRoot must be a filesystem path."
@@ -716,8 +730,15 @@ try {
         $bootstrap = Get-PsubBootstrapPython -Path $bootstrap.Path -Source $bootstrap.Source -Probe $probe
     }
     $BootstrapPython = $bootstrap.Path
-    $compatibility = Test-PsubVersionCompatibility -Bootstrap $bootstrap -TargetVersion $targetVersion -Unattended:$Unattended
-    if (-not $compatibility.IsValid) { throw $compatibility.Message }
+    if ($qualification) {
+        if (-not $bootstrap.NativeWindows -or -not $bootstrap.Final -or $bootstrap.Architecture -ne 'x64' -or
+            $bootstrap.Number -ne [version]$qualification.Candidate.version) {
+            throw 'Bootstrap identity does not match the hosted qualification pair.'
+        }
+    } else {
+        $compatibility = Test-PsubVersionCompatibility -Bootstrap $bootstrap -TargetVersion $targetVersion -Unattended:$Unattended
+        if (-not $compatibility.IsValid) { throw $compatibility.Message }
+    }
 
     if ($Unattended) {
         Set-BuildStage "source-intake" "Verifying and extracting the source archive..."
@@ -742,10 +763,20 @@ try {
         Write-Info "Source SHA-256 verified: $($source.actualSha256)"
         Set-BuildStage "version-policy" "Checking the verified target and bootstrap pair..."
         $targetVersion = $source.version
-        $compatibility = Test-PsubVersionCompatibility -Bootstrap $bootstrap -TargetVersion $targetVersion -Unattended
-        if (-not $compatibility.IsValid) { throw $compatibility.Message }
+        if ($qualification) {
+            if ($targetVersion -cne $qualification.Request.targetVersion) {
+                throw 'Verified source does not match the hosted qualification pair.'
+            }
+        } else {
+            $compatibility = Test-PsubVersionCompatibility -Bootstrap $bootstrap -TargetVersion $targetVersion -Unattended
+            if (-not $compatibility.IsValid) { throw $compatibility.Message }
+        }
     }
-    Write-Info $compatibility.Message
+    if ($qualification) {
+        Write-Info "Hosted qualification only for CPython $targetVersion x64 with $($bootstrap.Version)."
+    } else {
+        Write-Info $compatibility.Message
+    }
 
     $PcbuildPath = Join-Path $SourcePath "PCbuild"
     $MsiToolsPath = Join-Path $SourcePath "Tools\msi"
