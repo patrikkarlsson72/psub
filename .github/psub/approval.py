@@ -1,4 +1,4 @@
-"""Issue and verify PSUB3 requests at the GitHub environment boundaries."""
+"""Issue and verify PSUB requests at the GitHub environment boundaries."""
 
 import hashlib
 import json
@@ -8,6 +8,10 @@ import re
 import sys
 import time
 from urllib.request import Request, urlopen
+
+
+MANIFEST_PATH = Path("provisioning/windows-build-tools.json")
+TARGET_CATALOG = Path(".github/psub/build-targets.json")
 
 
 def require(condition, message):
@@ -23,6 +27,43 @@ def digest(path):
 def output(name, value):
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
         stream.write(f"{name}={value}\n")
+
+
+def build_target(version):
+    require(re.fullmatch(r"[1-9][0-9]*\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", version),
+            "Enter an exact final CPython version.")
+    catalog = TARGET_CATALOG.read_bytes()
+    target = json.loads(catalog).get(version)
+    require(target is not None, "Unknown build target.")
+    require(target.get("enabled") is True, "Build target is disabled.")
+    qualification = target.get("qualification")
+    require(isinstance(qualification, dict) and qualification.get("status") == "qualified"
+            and re.fullmatch(r"[1-9][0-9]*", str(qualification.get("run", "")))
+            and qualification.get("evidence"),
+            "Build target has no qualification record.")
+    require((target["architecture"], target["buildMode"], target["runner"]) ==
+            ("x64", "standard", "windows-2022"), "Unsupported build configuration.")
+
+    manifest = MANIFEST_PATH.read_bytes()
+    require(hashlib.sha256(manifest).hexdigest() == target["manifestSha256"],
+            "Provisioning manifest differs from the qualified target.")
+    manifest = json.loads(manifest)
+    source = next((item for item in manifest["compatibility"] if item["version"] == version), None)
+    require(source is not None and (source["uri"], source["sha256"]) ==
+            (target["sourceUrl"], target["sourceSha256"]), "Target source differs from the provisioning manifest.")
+    require((manifest["python"]["version"], manifest["python"]["architecture"]) ==
+            (target["bootstrap"], target["bootstrapArchitecture"]),
+            "Bootstrap differs from the provisioning manifest.")
+    require(manifest["visualStudio"]["sdkVersion"] == target["sentinel"]["sdk"],
+            "Windows SDK differs from the provisioning manifest.")
+    fields = ("architecture", "buildMode", "runner", "sourceUrl", "sourceSha256",
+              "bootstrap", "bootstrapArchitecture", "manifestSha256", "qualification", "sentinel")
+    return {
+        **{key: target[key] for key in fields},
+        "target": f'{version} {target["architecture"]}',
+        "targetVersion": version,
+        "catalogSha256": hashlib.sha256(catalog).hexdigest(),
+    }
 
 
 def request_record(env, gate):
@@ -61,23 +102,20 @@ def request_record(env, gate):
                       buildId=f"{run}-1-build", buildRun=run, buildAttempt=1,
                       buildReviewer=env["PSUB_BUILD_REVIEWER"], destination=f"psub3-promoted-{run}-1")
     elif profile != "synthetic":
-        manifest_path = Path("provisioning/windows-build-tools.json")
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        source = next(item for item in manifest["compatibility"] if item["version"] == "3.13.18")
+        if profile == "windows-sentinel":
+            record.update(build_target(env["PSUB_TARGET_VERSION"]))
+        else:
+            manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+            source = next(item for item in manifest["compatibility"] if item["version"] == "3.13.18")
+            record.update(target="3.13.18 x64", sourceUrl=source["uri"], sourceSha256=source["sha256"],
+                          bootstrap=manifest["python"]["version"], runner="windows-2022",
+                          manifestSha256=digest(MANIFEST_PATH))
         fingerprint = env["PSUB_RECIPIENT_FINGERPRINT"]
         require(re.fullmatch(r"[A-F0-9]{40}|[A-F0-9]{64}", fingerprint), "Invalid recipient fingerprint.")
         require(env["PSUB_RECIPIENT_KEY"].startswith("-----BEGIN PGP PUBLIC KEY BLOCK-----"),
                 "A public recipient key is required.")
-        record.update(target="3.13.18 x64", sourceUrl=source["uri"], sourceSha256=source["sha256"],
-                      bootstrap=manifest["python"]["version"], runner="windows-2022",
-                      manifestSha256=digest(manifest_path), recipientFingerprint=fingerprint,
+        record.update(recipientFingerprint=fingerprint,
                       recipientKeySha256=hashlib.sha256(env["PSUB_RECIPIENT_KEY"].encode()).hexdigest())
-        if profile == "windows-sentinel":
-            require(record["bootstrap"] == "3.14.10", "The sentinel requires the approved bootstrap.")
-            record["sentinel"] = json.loads(Path(".github/psub/sentinel.json").read_text(encoding="utf-8"))
-            record["sentinel"].update(sourceSignatureUrl=source["uri"] + ".asc",
-                                      sourceKeyUrl="https://keys.openpgp.org/vks/v1/by-fingerprint/"
-                                      + record["sentinel"]["sourceSigner"])
     else:
         record.update(target="synthetic fixture", runner="ubuntu-latest")
     return record
@@ -152,6 +190,8 @@ def main():
         output("environment", expected["environment"])
         if gate == "release":
             output("destination", expected["destination"])
+        elif expected["profile"] == "windows-sentinel":
+            output("runner", expected["runner"])
     elif operation == "verify":
         checksum = os.environ["PSUB_REQUEST_SHA"]
         record = verified_record(path, checksum, expected)

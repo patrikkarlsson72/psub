@@ -4,7 +4,7 @@
 
 ## Scope and approvals
 
-The manual PSUB workflow offers `windows-sentinel` on protected `main`. It defaults to `synthetic`. The sentinel also requires `PSUB3_ENABLE_WINDOWS_SENTINEL=true`, which is independent of the PSUB3-B preflight switch. Dispatch and the build environment review are separate. The approval comment binds the run, commit, CPython 3.13.18 source and digest, CPython 3.14.10 x64 bootstrap, recipient key, SDK, CRT inputs, and disk limits. Use the existing independent reviewer mode by default. Solo review requires the existing explicit authorization.
+The PSUB3 qualification workflow offered `windows-sentinel` on protected `main` and defaulted to `synthetic`. For the PSUB4 build workflow, see the [operator guide](../RELEASE-OPERATOR-GUIDE.md#build-a-qualified-cpython-version). The sentinel also requires `PSUB3_ENABLE_WINDOWS_SENTINEL=true`, which is independent of the PSUB3-B preflight switch. Dispatch and the build environment review are separate. The approval comment binds the run, commit, CPython 3.13.18 source and digest, CPython 3.14.10 x64 bootstrap, recipient key, SDK, CRT inputs, and disk limits. Use the existing independent reviewer mode by default. Solo review requires the existing explicit authorization.
 
 The candidate is for qualification. The existing synthetic promotion job accepts only the synthetic profile. The profile does not sign installers or create a release. [Approval workflow](../.github/workflows/psub3-preflight.yml) · [PSUB3-B review rules](PSUB3-B-PREFLIGHT.md#review-the-repository-settings)
 
@@ -15,7 +15,7 @@ The candidate is for qualification. The existing synthetic promotion job accepts
 3. Verify the official source archive SHA-256 and detached OpenPGP signature against the release-manager fingerprint used in PSUB2-D. Verify the Microsoft VSIX and its two DLLs against their approved SHA-256 pins, publisher signature, and file version `14.52.37029.0`. Set `VCRedistDir` for the unattended Windows PowerShell 5.1 build only. [Release runbook](release_runbook.md) · [PSUB2-D results](PSUB2-D-RESULTS.md)
 4. Require the matching successful terminal receipt and Build Evidence for the approved source and commit. Check the 48-file inventory, 12 external payloads, release ZIP digest, and exact CRT versions in `exe.msi`. Encrypt the ZIP, Build Evidence, and logs with the approved public recipient key. A reserve breach after packaging or encryption fails the job and replaces the candidate bundle with encrypted diagnostics. The private key remains with the operator.
 
-The source-signature verification needs access to python.org and the release-manager key endpoint on keys.openpgp.org. The pinned CRT comes from Microsoft's catalog download endpoint. The runner also needs the existing approved provisioning and build dependency sources. [Sentinel pins](../.github/psub/sentinel.json)
+The source-signature verification needs access to python.org and the release-manager key endpoint on keys.openpgp.org. The pinned CRT comes from Microsoft's catalog download endpoint. The runner also needs the existing approved provisioning and build dependency sources. [Sentinel pins](https://github.com/patrikkarlsson72/psub/blob/79861c32aad62358869c5c9abf93a5de35c127d3/.github/psub/sentinel.json)
 
 ## Approved hosted result
 
@@ -50,7 +50,7 @@ The artifact paths, 12 external payload names, and eight installed MSI package n
 | Upgrade with the hosted candidate | Exit `0` in 216.5 s. Burn recorded `MajorUpgrade`. The 3.13.18 AMD64 interpreter started in the predecessor directory, which the machine-wide Python registration still referenced. The predecessor bundle registration was removed. |
 | Uninstall 3.13.18 | Exit `0` in 83.5 s. The interpreter, both app-local CRT DLLs, and the test's Python 3.13 registrations were removed. |
 
-Both DLLs were hashed in the installed runtime directory before uninstall. Windows reported file version `14.52.37029.0` for both files, and both SHA-256 values matched the approved pins. [Sentinel CRT pins](../.github/psub/sentinel.json)
+Both DLLs were hashed in the installed runtime directory before uninstall. Windows reported file version `14.52.37029.0` for both files, and both SHA-256 values matched the approved pins. [Sentinel CRT pins](https://github.com/patrikkarlsson72/psub/blob/79861c32aad62358869c5c9abf93a5de35c127d3/.github/psub/sentinel.json)
 
 | Installed DLL | Observed SHA-256 |
 |---|---|
@@ -69,7 +69,7 @@ Use the existing run 50810109686 candidate on one disposable supported Windows x
 4. Start `python.exe` by absolute path in that directory and require exit code 0, version 3.13.18 and x64. Hash both app-local CRT DLLs from that same directory using the check below. Record the installed hashes and require both to match the approved candidate's pins.
 5. Uninstall using the candidate bundle with `/quiet /uninstall /norestart` and a separate log. Require exit code 0 and verify that the interpreter, both app-local DLLs and the test's Python 3.13 registrations are gone. Record installer exit codes, Burn upgrade detection, runtime version and architecture, installed CRT hashes and uninstall results. Keep the logs with the private qualification evidence. A failed or missing check leaves installer qualification open.
 
-Set `$installDir` to the recorded predecessor directory before running this verification in Windows PowerShell. These are the exact [sentinel CRT pins](../.github/psub/sentinel.json).
+Set `$installDir` to the recorded predecessor directory before running this verification in Windows PowerShell. These are the exact [sentinel CRT pins](https://github.com/patrikkarlsson72/psub/blob/79861c32aad62358869c5c9abf93a5de35c127d3/.github/psub/sentinel.json).
 
 ```powershell
 $expected = [ordered]@{

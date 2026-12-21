@@ -38,7 +38,7 @@ def available_memory():
 
 def verify_source(request, root):
     config = request["sentinel"]
-    source = root / "Python-3.13.18.tar.xz"
+    source = root / f'Python-{request["targetVersion"]}.tar.xz'
     signature = root / "source.asc"
     key = root / "source-key.asc"
     download(request["sourceUrl"], source)
@@ -85,7 +85,8 @@ def verify_crt(request_path, log, option, target):
 
 def validate_candidate(request, release_root, receipt_path):
     receipt = json.loads(receipt_path.read_text(encoding="utf-8-sig"))
-    expected = {"buildId": request["id"], "targetVersion": "3.13.18", "bootstrapVersion": "Python 3.14.10",
+    expected = {"buildId": request["id"], "targetVersion": request["targetVersion"],
+                "bootstrapVersion": f'Python {request["bootstrap"]}',
                 "result": "success", "stage": "complete", "exitCode": 0}
     if any(receipt.get(key) != value for key, value in expected.items()):
         raise PreflightError("terminal receipt did not match the approved successful build")
@@ -100,9 +101,10 @@ def validate_candidate(request, release_root, receipt_path):
     artifacts = validation["artifactSha256"]
     payloads = validation["externalPayloads"]
     if (metadata["RepoCommit"] != request["commit"] or metadata["RepoDirty"] is not False
-            or metadata["SourceVersion"] != "3.13.18"
+            or metadata["SourceVersion"] != request["targetVersion"]
             or metadata["SourceVerification"]["actualSha256"] != request["sourceSha256"]
-            or validation["targetVersion"] != "3.13.18" or validation["architecture"] != "x64"
+            or validation["targetVersion"] != request["targetVersion"]
+            or validation["architecture"] != request["architecture"]
             or len(artifacts) != 48 or len(set(payloads)) != 12 or not set(payloads) <= artifacts.keys()
             or validation["zipSha256"].lower() != digest(release_zip)):
         raise PreflightError("candidate evidence did not match the approved source or qualification inventory")
@@ -120,7 +122,8 @@ def build_candidate(request, root, report, volumes, provisioned):
     with stage("bootstrap validation"):
         bootstrap = provisioned["bootstrapPython"]
         python = Path(bootstrap["path"])
-        if (bootstrap["version"] != "3.14.10" or bootstrap["architecture"] != "x64"
+        if (bootstrap["version"] != request["bootstrap"]
+                or bootstrap["architecture"] != request["bootstrapArchitecture"]
                 or bootstrap["source"] not in ("installed", "runner-tool-cache", "nuget")
                 or digest(python) != bootstrap["sha256"].lower()
                 or provisioned["sdkVersion"] != config["sdk"]):
