@@ -10,6 +10,16 @@ Themis identified one issue before Windows verification. The Linux preparation j
 
 The local implementation is approved. Hosted verification remains pending, including native GitHub environment reviews, Windows runner capacity and provisioning, and encrypted evidence retrieval from a hosted run. The approval covers local workflow foundations. The pilot and any CPython compilation require separate authorization.
 
+## Hosted synthetic solo pilot
+
+The approved synthetic solo pilot ran on protected `main` at `86fc95d`, which includes the artifact extraction fix from PR #5. GitHub recorded separate manual approvals for `psub3-build-solo` and `psub3-release-solo`, each with the exact request ID and SHA-256 in the approval comment. All four jobs passed. The downloaded promoted fixture ZIP matched the candidate byte for byte, and both its digest and the encrypted fixture digest matched the approved release request. This verifies the hosted synthetic handoff and promotion. Windows provisioning and disk capacity are tracked separately. [Artifact extraction fix](https://github.com/patrikkarlsson72/psub/pull/5) · [Approved synthetic run](https://github.com/patrikkarlsson72/psub/actions/runs/50769023679)
+
+## First hosted Windows preflight
+
+The `windows-2022` job passed the bound solo approval check and then failed in **Measure and provision Windows**. The public log reported a generic failure and the upload step found no encrypted evidence file. The failing operation, provisioning outcome, and per-volume disk headroom could not be established. Hosted encrypted evidence retrieval remains unverified. The private key stayed local, the Windows preflight switch was set back to `false`, and the run did not compile CPython. [Windows preflight run](https://github.com/patrikkarlsson72/psub/actions/runs/50770334946)
+
+The wrapper previously tried to create its workspace at the drive root. It now uses GitHub's runner temp directory directly and tests encryption before provisioning. Public messages identify the failed stage and can report the numeric provisioner exit code. Detailed provisioning errors and raw logs go into the encrypted evidence bundle. If no encrypted evidence artifact is uploaded, the workflow reports that explicitly in the run summary and fails. The original run did not retain enough evidence to identify its exact failure, so this correction still needs a hosted retry under separate authorization.
+
 ## Review the repository settings
 
 Before any separately authorized pilot, put the reviewed workflow on protected `main` through the usual review process. Protect workflow and provisioning changes with review and restrict environment deployment branches to `main`. Use required reviewers and disable administrator bypass for each configured environment.
