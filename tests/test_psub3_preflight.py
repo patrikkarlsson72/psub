@@ -4,6 +4,7 @@ from contextlib import chdir
 import json
 import os
 from pathlib import Path
+import re
 from subprocess import run, TimeoutExpired
 import sys
 import tempfile
@@ -34,6 +35,26 @@ def decision(record, checksum, reviewer="reviewer", **changes):
         "environments": [{"name": record["environment"]}], "user": {"login": reviewer},
         **changes,
     }
+
+
+class WorkflowTests(unittest.TestCase):
+    def test_artifacts_downloaded_by_id_extract_at_the_consumer_paths(self):
+        repository = Path(__file__).resolve().parents[1]
+        workflow = (repository / ".github/workflows/psub3-preflight.yml").read_text(encoding="utf-8")
+        # v4.3.0 adds an artifact-named directory for ID downloads unless merge-multiple is true.
+        blocks = re.findall(
+            r"^        uses: actions/download-artifact@[^\n]+\n        with:\n((?: {10}\S[^\n]*\n)+)",
+            workflow, re.MULTILINE,
+        )
+        inputs = [dict(line.strip().split(": ", 1) for line in block.splitlines()) for block in blocks]
+        self.assertEqual(
+            [(item["artifact-ids"], item["path"], item.get("merge-multiple")) for item in inputs],
+            [
+                ("${{ needs.prepare-build.outputs.id }}", ".psub3", "true"),
+                ("${{ needs.prepare-release.outputs.id }}", ".psub3", "true"),
+                ("${{ needs.build-preflight.outputs.artifact-id }}", ".psub3/candidate", "true"),
+            ],
+        )
 
 
 class ApprovalTests(unittest.TestCase):
