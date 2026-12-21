@@ -46,7 +46,7 @@ def provision(work, logs, volumes, report, pass_number):
     with (logs / f"provision-{pass_number}.log").open("xb") as log:
         process = subprocess.Popen(
             [str(powershell), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned",
-             "-File", str(script), "-Stage", "All", "-WorkRoot", str(work)],
+             "-File", str(script), "-Stage", "All", "-WorkRoot", str(work), "-HostedBootstrap"],
             env=child_env, stdout=log, stderr=subprocess.STDOUT,
         )
         while True:
