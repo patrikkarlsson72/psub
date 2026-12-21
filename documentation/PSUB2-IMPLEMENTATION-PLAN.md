@@ -1,6 +1,6 @@
 # PSUB2 — Unattended builds and Python 3.13
 
-**Status** · Plan approved. PSUB2-A through PSUB2-D are approved, including the Windows PowerShell 5.1 build and installer qualifications. PSUB2-E has completed the final regression checks and is ready for final review. [PSUB2-A results](PSUB2-A-RESULTS.md) · [PSUB2-B results](PSUB2-B-RESULTS.md) · [PSUB2-C results](PSUB2-C-RESULTS.md) · [PSUB2-B/C Windows qualification](PSUB2-BC-WINDOWS-QUALIFICATION.md) · [PSUB2-D results](PSUB2-D-RESULTS.md) · [PSUB2-E final review](PSUB2-E-FINAL-REVIEW.md)
+**Status** · Closed. PSUB2-A through PSUB2-E are approved, including the Windows PowerShell 5.1 build and installer qualifications and the final regression review. [PSUB2-A results](PSUB2-A-RESULTS.md) · [PSUB2-B results](PSUB2-B-RESULTS.md) · [PSUB2-C results](PSUB2-C-RESULTS.md) · [PSUB2-B/C Windows qualification](PSUB2-BC-WINDOWS-QUALIFICATION.md) · [PSUB2-D results](PSUB2-D-RESULTS.md) · [PSUB2-E final review](PSUB2-E-FINAL-REVIEW.md)
 
 ## Baseline and scope
 

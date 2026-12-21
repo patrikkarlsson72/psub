@@ -1,6 +1,6 @@
 # PSUB2-E — Final regression review
 
-The approved PSUB2-A through PSUB2-D results cover the implementation plan's acceptance criteria. This review checked the link between the final production code and the Windows qualification, reproduced the Visual C++ build input, and verified the retained evidence. The review is ready for final approval. [Approved implementation plan](PSUB2-IMPLEMENTATION-PLAN.md)
+The approved PSUB2-A through PSUB2-D results cover the implementation plan's acceptance criteria. This review checked the link between the final production code and the Windows qualification, reproduced the Visual C++ build input, and verified the retained evidence. PSUB2-E is approved and PSUB2 is closed. [Approved implementation plan](PSUB2-IMPLEMENTATION-PLAN.md)
 
 ## Code and evidence equivalence
 
