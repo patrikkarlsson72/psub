@@ -116,14 +116,23 @@ jobs:
         id: preflight
         run: python .github/psub/preflight.py .psub3/build.json .psub3/windows-preflight.zip.gpg
       - name: Store encrypted Windows evidence if available
-        if: ${{ !cancelled() && inputs.profile == 'windows-preflight' && steps.approval.outcome == 'success' }}
+        if: ${{ !cancelled() && inputs.profile == 'windows-preflight' && steps.preflight.outputs.encrypted_evidence == 'true' }}
+        id: windows-evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: psub3-windows-preflight-${{ github.run_id }}-${{ github.run_attempt }}
           path: .psub3/windows-preflight.zip.gpg
           include-hidden-files: true
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: ${{ steps.preflight.outcome == 'success' && '30' || '14' }}
+      - name: Verify Windows evidence was uploaded
+        if: ${{ !cancelled() && inputs.profile == 'windows-preflight' && steps.approval.outcome == 'success' && steps.windows-evidence.outputs.artifact-id == '' }}
+        shell: pwsh
+        run: |
+          $message = 'No encrypted Windows preflight evidence was uploaded. Provisioning and disk headroom cannot be verified.'
+          Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $message
+          Write-Host "::error::$message"
+          exit 1
 
   prepare-release:
     needs: build-preflight

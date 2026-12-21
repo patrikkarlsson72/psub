@@ -1,6 +1,7 @@
 """Local PSUB3-B workflow fixtures. No GitHub dispatch or Windows provisioning."""
 
-from contextlib import chdir
+from contextlib import chdir, redirect_stderr, redirect_stdout
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -15,7 +16,7 @@ from zipfile import ZipFile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".github" / "psub"))
 from approval import approval_comment, digest, request_record, reviewer_for, verified_record
 from payload import gpg, import_recipient, primary_fingerprints, promote, seal, synthetic
-from preflight import gather, provision
+from preflight import gather, preflight, provision, run_workspace
 
 
 def context(**changes):
@@ -38,6 +39,15 @@ def decision(record, checksum, reviewer="reviewer", **changes):
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_windows_workflow_requires_encrypted_artifact_id(self):
+        repository = Path(__file__).resolve().parents[1]
+        workflow = (repository / ".github/workflows/psub3-preflight.yml").read_text(encoding="utf-8")
+        verify_step = workflow.split("- name: Verify Windows evidence was uploaded\n", 1)[1]
+        verify_step = verify_step.split("\n  prepare-release:", 1)[0]
+        self.assertIn("steps.windows-evidence.outputs.artifact-id == ''", verify_step)
+        self.assertIn("No encrypted Windows preflight evidence was uploaded.", verify_step)
+        self.assertIn("exit 1", verify_step)
+
     def test_artifacts_downloaded_by_id_extract_at_the_consumer_paths(self):
         repository = Path(__file__).resolve().parents[1]
         workflow = (repository / ".github/workflows/psub3-preflight.yml").read_text(encoding="utf-8")
@@ -220,6 +230,77 @@ class ArtifactTests(unittest.TestCase):
 
 
 class ProvisioningTests(unittest.TestCase):
+    def test_workspace_uses_runner_temp_instead_of_drive_root(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            runner_temp = root / "runner-temp"
+            runner_temp.mkdir()
+
+            def check_workspace(_request, _destination, workspace, _report, _volumes):
+                self.assertEqual(workspace.parent, runner_temp)
+                self.assertTrue(workspace.is_dir())
+
+            # Stub the platform check without changing pathlib's platform.
+            windows_os = Mock(environ={"SystemRoot": str(root), "RUNNER_TEMP": str(runner_temp)})
+            windows_os.name = "nt"
+            with patch("preflight.os", windows_os), redirect_stdout(StringIO()), \
+                 patch("preflight.run_workspace", side_effect=check_workspace) as run_job:
+                preflight({"profile": "windows-preflight"}, root / "evidence.gpg")
+            run_job.assert_called_once()
+
+    def test_safe_stages_and_encrypted_evidence_availability(self):
+        for failure, expected, available in (
+            ("recipient", "recipient setup failed", False),
+            ("probe", "encryption probe failed", False),
+            ("provision", "provisioning pass 1 failed", True),
+            ("package", "evidence packaging failed", False),
+            ("encrypt", "evidence encryption failed", False),
+            (None, "evidence encryption started", True),
+        ):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as work:
+                root = Path(work)
+                destination = root / "evidence.gpg"
+                outputs = root / "outputs"
+                report = {"passes": []}
+                public = StringIO()
+                private_error = OSError("private diagnostic marker")
+
+                def encrypt(_home, _fingerprint, _source, target):
+                    if (failure == "encrypt" and target == destination) or (
+                        failure == "probe" and target != destination
+                    ):
+                        raise private_error
+                    target.write_bytes(b"synthetic ciphertext")
+
+                with patch.dict(os.environ, {"PSUB_RECIPIENT_KEY": "private fixture marker",
+                                             "GITHUB_OUTPUT": str(outputs)}), \
+                     patch("preflight.import_recipient", side_effect=private_error if failure == "recipient" else None), \
+                     patch("preflight.sample_disk", return_value={"D:": 100}), \
+                     patch("preflight.provision", return_value={"actions": []},
+                           side_effect=private_error if failure == "provision" else None) as provisioner, \
+                     patch("preflight.gather", wraps=gather,
+                           side_effect=private_error if failure == "package" else None), \
+                     patch("preflight.seal", side_effect=encrypt), redirect_stdout(public), redirect_stderr(public):
+                    args = ({"recipientFingerprint": "A" * 40}, destination, root, report, ["D:"])
+                    if failure:
+                        with self.assertRaises(OSError):
+                            run_workspace(*args)
+                    else:
+                        run_workspace(*args)
+                if failure in ("recipient", "probe"):
+                    provisioner.assert_not_called()
+                self.assertIn(expected, public.getvalue())
+                self.assertNotIn("private", public.getvalue())
+                self.assertEqual(destination.is_file(), available)
+                self.assertEqual(outputs.is_file(), available)
+                if available:
+                    self.assertEqual(outputs.read_text().strip(), "encrypted_evidence=true")
+                if failure == "provision":
+                    with ZipFile(root / "preflight.zip") as bundle:
+                        evidence = json.loads(bundle.read("disk-and-image.json"))
+                    self.assertEqual(evidence["error"], "private diagnostic marker")
+                    self.assertEqual(evidence["baseline"], {"D:": 100})
+
     def test_sampling_and_existing_provisioner_on_success_and_restart(self):
         for exit_code in (0, 3010):
             with self.subTest(code=exit_code), tempfile.TemporaryDirectory() as work:
