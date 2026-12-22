@@ -31,7 +31,7 @@ def operator_context(**changes):
 
 
 class BootstrapQualificationTests(unittest.TestCase):
-    def test_312_uses_reviewed_psub2_inputs_only_in_qualification(self):
+    def test_312_operator_uses_the_qualified_inputs(self):
         record = request_record(qualification_context(PSUB_TARGET_VERSION="3.12.16"), "build")
         self.assertEqual((record["targetVersion"], record["bootstrap"]), ("3.12.16", "3.14.11"))
         self.assertNotIn("qualification", record)
@@ -41,8 +41,19 @@ class BootstrapQualificationTests(unittest.TestCase):
         self.assertEqual((policy["crt"]["source"], policy["crt"]["version"]), ("visual-studio", "14.44.35211.0"))
         self.assertEqual(len(policy["inventory"]["artifactNames"]), 48)
         self.assertEqual(len(policy["inventory"]["externalPayloads"]), 12)
-        with self.assertRaisesRegex(ValueError, "Unknown build target"):
-            request_record(operator_context(PSUB_TARGET_VERSION="3.12.16"), "build")
+        operator = request_record(operator_context(PSUB_TARGET_VERSION="3.12.16"), "build")
+        self.assertEqual(operator["qualification"]["run"], "50913298772")
+        self.assertEqual(operator["qualification"]["qualificationProfileSha256"], record["qualificationProfileSha256"])
+        for field in ("bootstrapQualification", "sentinel", "baselineQualification", "sourceSha256"):
+            self.assertEqual(operator[field], record[field])
+        with tempfile.TemporaryDirectory() as work:
+            profile = Path(work) / "qualification.json"
+            original = Path(".github/psub/qualification-3.12.16.json").read_bytes()
+            profile.write_bytes(original + b"\n")
+            with patch("approval.QUALIFICATION_312", profile), self.assertRaisesRegex(
+                ValueError, "inputs differ from the approved qualification",
+            ):
+                request_record(operator_context(PSUB_TARGET_VERSION="3.12.16"), "build")
         for version in ("", "3.11.18", "3.12.17"):
             with self.subTest(version=version), self.assertRaisesRegex(ValueError, "Unknown bootstrap qualification target"):
                 request_record(qualification_context(PSUB_TARGET_VERSION=version), "build")

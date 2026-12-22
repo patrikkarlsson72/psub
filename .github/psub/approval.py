@@ -49,6 +49,13 @@ def build_target(version):
             and re.fullmatch(r"[1-9][0-9]*", str(qualification.get("run", "")))
             and qualification.get("evidence"),
             "Build target has no qualification record.")
+    if version == "3.12.16":
+        resolved = qualification_312_target()
+        require(qualification["run"] == "50913298772"
+                and qualification["qualificationProfileSha256"] == resolved["qualificationProfileSha256"]
+                and qualification["bootstrapManifestSha256"] == resolved["bootstrapManifestSha256"],
+                "3.12.16 inputs differ from the approved qualification.")
+        return {**resolved, "qualification": qualification, "catalogSha256": hashlib.sha256(catalog).hexdigest()}
     require((target["architecture"], target["buildMode"], target["runner"]) ==
             ("x64", "standard", "windows-2022"), "Unsupported build configuration.")
 
@@ -108,18 +115,22 @@ def bootstrap_pins(target, *, qualification=False):
     }
 
 
+def qualification_312_target():
+    profile = QUALIFICATION_312.read_bytes()
+    target = json.loads(profile)
+    require((target["targetVersion"], target["architecture"], target["buildMode"], target["runner"]) ==
+            ("3.12.16", "x64", "standard", "windows-2022"), "Unexpected 3.12.16 qualification configuration.")
+    validate_target_manifest(target, "3.12.16")
+    pins = bootstrap_pins(target, qualification=True)
+    require(pins["candidateSha256"] == target["bootstrapManifestSha256"],
+            "Bootstrap manifest differs from the qualified input.")
+    return {**target, "target": "3.12.16 x64", "qualificationProfileSha256": hashlib.sha256(profile).hexdigest(),
+            "bootstrapQualification": pins}
+
+
 def bootstrap_qualification_target(version):
     if version == "3.12.16":
-        profile = QUALIFICATION_312.read_bytes()
-        target = json.loads(profile)
-        require((target["targetVersion"], target["architecture"], target["buildMode"], target["runner"]) ==
-                (version, "x64", "standard", "windows-2022"), "Unexpected 3.12.16 qualification configuration.")
-        validate_target_manifest(target, version)
-        pins = bootstrap_pins(target, qualification=True)
-        require(pins["candidateSha256"] == target["bootstrapManifestSha256"],
-                "Bootstrap manifest differs from the qualified input.")
-        return {**target, "target": "3.12.16 x64", "qualificationProfileSha256": hashlib.sha256(profile).hexdigest(),
-                "bootstrapQualification": pins}
+        return qualification_312_target()
     require(version == "3.13.18", "Unknown bootstrap qualification target.")
     target = build_target("3.13.18")
     qualification = target.pop("qualification")
