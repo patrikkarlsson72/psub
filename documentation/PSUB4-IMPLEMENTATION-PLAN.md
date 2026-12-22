@@ -1,6 +1,19 @@
 # PSUB4 implementation plan
 
-PSUB4-A is merged. PSUB4-B is closed. PSUB4-C is planned. The PSUB4-D architecture is approved, and PSUB4-E and F remain draft. Qualify new bootstrap and target pairs explicitly. Add independent team operation before granting access to private promotion, signing or customer delivery.
+PSUB4-A is merged and PSUB4-B is closed. PSUB4-C remains pending. The PSUB4-D synthetic S3 pilot is shelved. Signing and commercial distribution in PSUB4-E and F remain draft. Implementation is paused pending a new assignment.
+
+## Architecture review
+
+The [authoritative architecture](../HANDOVER.md#authoritative-architecture) keeps the open-source repository public and the internal GitHub Actions path independent of AWS. Preserve secure artifact retrieval and existing approval controls. Private S3 in Stockholm serves future commercial distribution exclusively. Customers purchase prebuilt, verified and signed installers through the commercial channel without GitHub Actions access.
+
+| Work | Alignment, deviations and reusable components |
+|---|---|
+| PSUB4-A and B | The manual operator workflow and qualified target catalog align with the decision. Reuse exact target and bootstrap pins, Windows provisioning, build approval, terminal receipts, Build Evidence and encrypted Actions handoff. Real Windows runs end at qualification handoff. |
+| PSUB4-C | The GitHub-only independent workflow aligns with the decision. The independent settings and live exercise remain open. The last settings review found no required reviewers or deployment branch policy on `psub3-build`. The `psub3-release` environment was absent. Reuse the retained Solo fixture and Windows evidence for read-only onboarding. Preserve separate reviewers, exact approval comments and digest checks for the future authorized independent exercise. |
+| PSUB4-D | The synthetic storage workflow uses OIDC and S3 after an Actions promotion. Its use as part of operator acceptance would introduce an AWS dependency. The workflow is separate from the current internal build and retrieval path. Retain its conditional write, exact version read-back, private receipt, strict retry and CloudTrail patterns for commercial design review. |
+| PSUB4-E and F | A separate signing, final release approval, purchase and entitlement flow remains to be designed. Reuse approved build evidence and candidate hashes as inputs. Commercial release approval must bind the verified final signed digest and destination. |
+
+Keep the repository public. Confirm the project's source license with the owner as separate follow-up. At the reviewed revision the README points to Python redistribution terms and the repository has no dedicated project license file.
 
 ## Starting point
 
@@ -60,20 +73,20 @@ The first-pass deliverable is the walkthrough and checklist. Repository settings
 
 ## D. Private artifact storage
 
-The [PSUB4-D storage plan](PSUB4-D-STORAGE-PLAN.md) compares Azure Blob Storage, AWS S3 and Cloudflare R2. The approved architecture uses private S3 Standard in `eu-north-1`. CloudFormation templates and the implementation sequence are prepared for one separately authorized synthetic pilot. The plan covers access, conditional writes, audit, retention, recovery and a future entitlement-based download path. The public repository and encrypted Actions handoff retain their current roles.
+Reserve private S3 in `eu-north-1` for commercial distribution. The merged [synthetic transfer prototype](PSUB4-D-STORAGE-PLAN.md#shelved-synthetic-pilot) remains reference material. Its deployment and dispatch are out of scope under the current decision. Internal team acceptance, builds and encrypted retrieval remain entirely on the GitHub Actions path. The [storage plan](PSUB4-D-STORAGE-PLAN.md) records the reusable controls and the requirements for a future commercial review.
 
 ## E. Signing and release approval
 
 Select a code-signing and timestamping approach with a managed signing service or protected hardware-backed key. Agree on signer ownership, authorized operators, approved inputs, access logging, rotation and compromise response before acquiring credentials. Scope signing to the reviewed candidate digest and package inventory, with an explicit authorization for the signing job. Define which bundle and component files require signing and how to verify the final installation chain.
 
-Record unsigned and signed digests separately. Verify Authenticode signer identity and timestamp, inspect the signed payload inventory and run the focused installer lifecycle checks warranted by the signed output. The release reviewer approves the final signed digest and its exact delivery destination. Signing and private staging remain internal until that release approval.
+Record unsigned and signed digests separately. Verify Authenticode signer identity and timestamp, inspect the signed payload inventory and run the focused installer lifecycle checks warranted by the signed output. The release reviewer approves the final signed digest and its exact delivery destination. Signing and private staging remain internal until that release approval. Keep the candidate and evidence handoff independent of commercial S3.
 
 ## F. Commercial distribution
 
-Agree on the first customer artifact contract before choosing delivery infrastructure. Define the supported Windows versions and architectures, installer identity, upgrade and rollback policy, offline and enterprise requirements, support lifetime, release cadence and entitlement model. Scope a standalone MSI separately if customers need it. Review CPython and third-party licenses, required notices, Microsoft runtime redistribution rights, branding and trademarks before approving distribution. [PSUB3 distribution design notes](PSUB3-IMPLEMENTATION-PLAN.md#psub4--private-commercial-artifact-distribution)
+Define the customer artifact contract for purchases and authenticated downloads of prebuilt, verified and signed installers from private S3 in Stockholm. Cover supported Windows versions and architectures, installer identity, upgrade and rollback, offline and enterprise requirements, support lifetime, release cadence and entitlements. Scope a standalone MSI separately if customers need it. Review CPython and third-party licenses, required notices, Microsoft runtime redistribution rights, branding and trademarks before approving distribution. [PSUB3 distribution design notes](PSUB3-IMPLEMENTATION-PLAN.md#psub4--private-commercial-artifact-distribution)
 
 Plan authenticated downloads with entitlement expiry and revocation. Deliver the signed installer, SHA-256, release notes, support information and the agreed provenance and component inventory. Define owners for vulnerability notices, artifact withdrawal, rollback and customer support. Validate access for entitled and unentitled test identities using a synthetic file before approving the first customer release.
 
 ## Review decisions
 
-Agree on the team roles and PR review policy before enabling independent operation. Select storage and signing services only after reviewing their access and cost model. Approve the customer artifact contract and delivery controls before any commercial publication. The later draft steps authorize planning only.
+Agree on the team roles and PR review policy before enabling independent operation. Review the commercial S3 access and cost model and select the signing service before authorizing commercial implementation. Approve the customer artifact contract and delivery controls before any commercial publication. The later draft steps authorize planning only.

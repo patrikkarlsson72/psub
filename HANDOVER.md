@@ -1,5 +1,19 @@
 # PSUB modernization handover
 
+## Authoritative architecture
+
+1. PSUB remains open source and its GitHub repository remains public.
+2. Internal operators and colleagues build Python installers with GitHub Actions. Build, approval, encrypted retrieval and verification work independently of AWS.
+3. Preserve the existing build and release approval controls. Bind decisions to the reviewed request, commit, run, attempt, artifact ID, SHA-256 and destination where applicable. Keep real installer and evidence bundles encrypted in Actions, and decrypt and verify them locally with an authorized key.
+4. Reserve private Amazon S3 in Stockholm (`eu-north-1`) exclusively for future commercial distribution.
+5. Commercial customers purchase and download prebuilt, verified and signed installers through the commercial delivery channel. Their purchase and download require no GitHub Actions access.
+
+These decisions supersede the PSUB4-D internal synthetic S3 pilot sequence. The merged prototype and its tests are reference material for commercial delivery. The earlier read-only review found no pilot stack or GitHub OIDC provider and verified the existing manual AWS budget. The [draft readiness PR #30](https://github.com/patrikkarlsson72/psub/pull/30) documents the former pilot route and is superseded as an implementation plan. [PSUB4-D storage decision](documentation/PSUB4-D-STORAGE-PLAN.md)
+
+## Handover for a fresh Codex or ChatGPT session
+
+Read this section and [AGENTS.md](AGENTS.md) first, then use the [operator guide](RELEASE-OPERATOR-GUIDE.md), [PSUB3 closeout](documentation/PSUB3-IMPLEMENTATION-PLAN.md#psub3-closeout) and [PSUB4 plan](documentation/PSUB4-IMPLEMENTATION-PLAN.md). A chat session without repository access can start from the five decisions above and request the relevant files. Use the approved Windows evidence and the existing GitHub-only walkthrough. PSUB4-C still lacks live independent team validation. The retained successful synthetic run was Solo. PSUB4-D's S3 pilot is shelved, and commercial signing, purchase and downloads are future work. Implementation is paused. Resume only on a new explicit assignment and obtain separate authorization for hosted runs, rebuilds, AWS changes, signing or publication.
+
 ## Status
 
 PSUB0-A and PSUB0-B are complete on development branch `codex/psub-modernization`, based on reviewed main commit `41122ce2ce37478a8517015539cf121659e80a4f`. **PSUB1 is closed.** The baseline, provisioning, static artifact validation and PSUB1-C2 installer validation have been approved.
