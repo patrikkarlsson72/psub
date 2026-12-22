@@ -85,21 +85,30 @@ class BootstrapQualificationTests(unittest.TestCase):
             with self.subTest(version=version), self.assertRaisesRegex(ValueError, "Unknown bootstrap qualification target"):
                 request_record(qualification_context(PSUB_TARGET_VERSION=version), "build")
 
-    def test_311_request_binds_its_profile_and_remains_qualification_only(self):
+    def test_311_operator_uses_the_qualified_inputs(self):
         record = request_record(qualification_context(PSUB_TARGET_VERSION="3.11.18"), "build")
         self.assertEqual((record["targetVersion"], record["architecture"], record["bootstrap"]),
                          ("3.11.18", "x64", "3.14.11"))
         self.assertEqual(record["qualificationProfileSha256"], digest(QUALIFICATION_311))
         self.assertEqual(record["bootstrapQualification"]["candidateSha256"], digest(BOOTSTRAP_CANDIDATE))
         self.assertNotIn("qualification", record)
-        with self.assertRaisesRegex(ValueError, "Unknown build target"):
-            request_record(operator_context(PSUB_TARGET_VERSION="3.11.18"), "build")
+        env = operator_context(PSUB_TARGET_VERSION="3.11.18")
+        operator = request_record(env, "build")
+        self.assertEqual(operator["qualification"]["run"], "51064589136")
+        self.assertEqual(operator["qualification"]["qualificationProfileSha256"], record["qualificationProfileSha256"])
+        for field in ("bootstrapQualification", "sentinel", "baselineQualification", "sourceSha256"):
+            self.assertEqual(operator[field], record[field])
         with tempfile.TemporaryDirectory() as work:
             catalog = Path(work) / "targets.json"
             previous = json.loads(TARGET_CATALOG.read_bytes())
-            catalog.write_text(json.dumps({**previous, "3.11.18": previous["3.12.16"]}), encoding="utf-8")
-            with patch("approval.TARGET_CATALOG", catalog), self.assertRaisesRegex(ValueError, "disabled"):
-                request_record(operator_context(PSUB_TARGET_VERSION="3.11.18"), "build")
+            qualification = previous["3.11.18"]["qualification"]
+            with patch("approval.TARGET_CATALOG", catalog):
+                for field, value in (("run", "50913298772"), ("qualificationProfileSha256", "0" * 64),
+                                     ("bootstrapManifestSha256", "0" * 64)):
+                    previous["3.11.18"]["qualification"] = {**qualification, field: value}
+                    catalog.write_text(json.dumps(previous), encoding="utf-8")
+                    with self.subTest(field=field), self.assertRaisesRegex(ValueError, "inputs differ"):
+                        request_record(env, "build")
 
     def test_candidate_request_is_fixed_and_keeps_operator_target_qualified(self):
         record = request_record(qualification_context(), "build")

@@ -44,18 +44,23 @@ def build_target(version):
     catalog = TARGET_CATALOG.read_bytes()
     target = json.loads(catalog).get(version)
     require(target is not None, "Unknown build target.")
-    require(target.get("enabled") is True and version != "3.11.18", "Build target is disabled.")
+    require(target.get("enabled") is True, "Build target is disabled.")
     qualification = target.get("qualification")
     require(isinstance(qualification, dict) and qualification.get("status") == "qualified"
             and re.fullmatch(r"[1-9][0-9]*", str(qualification.get("run", "")))
             and qualification.get("evidence"),
             "Build target has no qualification record.")
-    if version == "3.12.16":
-        resolved = profiled_qualification_target("3.12.16", QUALIFICATION_312)
-        require(qualification["run"] == "50913298772"
-                and qualification["qualificationProfileSha256"] == resolved["qualificationProfileSha256"]
-                and qualification["bootstrapManifestSha256"] == resolved["bootstrapManifestSha256"],
-                "3.12.16 inputs differ from the approved qualification.")
+    profiled_targets = {
+        "3.12.16": (QUALIFICATION_312, "50913298772"),
+        "3.11.18": (QUALIFICATION_311, "51064589136"),
+    }
+    if version in profiled_targets:
+        profile_path, approved_run = profiled_targets[version]
+        resolved = profiled_qualification_target(version, profile_path)
+        require(qualification["run"] == approved_run
+                and qualification.get("qualificationProfileSha256") == resolved["qualificationProfileSha256"]
+                and qualification.get("bootstrapManifestSha256") == resolved["bootstrapManifestSha256"],
+                f"{version} inputs differ from the approved qualification.")
         return {**resolved, "qualification": qualification, "catalogSha256": hashlib.sha256(catalog).hexdigest()}
     require((target["architecture"], target["buildMode"], target["runner"]) ==
             ("x64", "standard", "windows-2022"), "Unsupported build configuration.")

@@ -60,5 +60,15 @@
       "bootstrapManifestSha256": "5d895c38204699334eada52bb9fa8f01f3fca7ca53f151fb21fe6cda345c2243",
       "qualificationProfileSha256": "d50f76dfb9c37480060ab681fe9eed5ab0a2520697032eb1f6421114847cca04"
     }
+  },
+  "3.11.18": {
+    "enabled": true,
+    "qualification": {
+      "status": "qualified",
+      "run": "51064589136",
+      "evidence": "documentation/PSUB4-B-311-HOSTED-QUALIFICATION.md#hosted-result",
+      "bootstrapManifestSha256": "5d895c38204699334eada52bb9fa8f01f3fca7ca53f151fb21fe6cda345c2243",
+      "qualificationProfileSha256": "79d295712e51adc7b446c841e0c2a86c08246b271f8805d6adb2ff49dbed1d74"
+    }
   }
 }

@@ -19,7 +19,7 @@ function Read-PsubBootstrapQualification {
     $request = Get-Content -LiteralPath $RequestPath -Raw | ConvertFrom-Json
     $profile = if ($operator) { 'windows-sentinel' } else { 'windows-bootstrap-qualification' }
     $target312 = $request.targetVersion -ceq '3.12.16'
-    $target311 = $qualification -and $request.targetVersion -ceq '3.11.18'
+    $target311 = $request.targetVersion -ceq '3.11.18'
     if ($request.profile -cne $profile -or $request.gate -cne 'build' -or
         $request.ref -cne 'refs/heads/main' -or $request.id -cne "${env:GITHUB_RUN_ID}-1-build" -or
         $request.attempt -ne 1 -or $request.commit -cne $env:GITHUB_SHA -or
@@ -48,11 +48,18 @@ function Read-PsubBootstrapQualification {
         }
     }
     if ($operator) {
-        $approvedRun = if ($target312) { '50913298772' } else { '50896971070' }
+        $approvedRun = if ($target311) {
+            '51064589136'
+        } elseif ($target312) {
+            '50913298772'
+        } else {
+            '50896971070'
+        }
         if ($request.qualification.status -cne 'qualified' -or
             $request.qualification.run -cne $approvedRun -or
             $request.qualification.bootstrapManifestSha256 -cne $pins.candidateSha256 -or
-            ($target312 -and $request.qualification.qualificationProfileSha256 -cne $request.qualificationProfileSha256)) {
+            (($target312 -or $target311) -and
+                $request.qualification.qualificationProfileSha256 -cne $request.qualificationProfileSha256)) {
             throw 'The operator request does not match the approved NuGet qualification.'
         }
     }
