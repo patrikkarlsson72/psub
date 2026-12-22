@@ -106,12 +106,15 @@ def validate_candidate(request, release_root, receipt_path):
             or metadata["SourceVerification"]["actualSha256"] != request["sourceSha256"]
             or validation["targetVersion"] != request["targetVersion"]
             or validation["architecture"] != request["architecture"]
-            or len(artifacts) != 48 or len(set(payloads)) != 12 or not set(payloads) <= artifacts.keys()
+            or not set(payloads) <= artifacts.keys()
             or validation["zipSha256"].lower() != digest(release_zip)):
         raise PreflightError("candidate evidence did not match the approved source or qualification inventory")
-    if inventory and (set(artifacts) != set(inventory["artifactNames"]) or
-                      set(payloads) != set(inventory["externalPayloads"])):
-        raise PreflightError("candidate inventory differs from the PSUB2 reference")
+    if inventory:
+        if (set(artifacts) != set(inventory["artifactNames"])
+                or set(payloads) != set(inventory["externalPayloads"])):
+            raise PreflightError("candidate inventory differs from the reviewed target profile")
+    elif len(artifacts) != 48 or len(set(payloads)) != 12:
+        raise PreflightError("candidate evidence did not match the qualification inventory")
     for name in ("artifact-sha256.txt", "pip-freeze.txt", "summary.html", "summary.txt"):
         if (evidence / name).stat().st_size == 0:
             raise PreflightError("candidate evidence file is empty")

@@ -14,6 +14,7 @@ MANIFEST_PATH = Path("provisioning/windows-build-tools.json")
 TARGET_CATALOG = Path(".github/psub/build-targets.json")
 BOOTSTRAP_CANDIDATE = Path("provisioning/bootstrap-3.14.11-candidate.json")
 QUALIFICATION_312 = Path(".github/psub/qualification-3.12.16.json")
+QUALIFICATION_311 = Path(".github/psub/qualification-3.11.18.json")
 BOOTSTRAP_QUALIFICATION = "windows-bootstrap-qualification"
 WINDOWS_BUILD_PROFILES = ("windows-sentinel", BOOTSTRAP_QUALIFICATION)
 QUALIFICATION_WORKFLOW = (
@@ -43,14 +44,14 @@ def build_target(version):
     catalog = TARGET_CATALOG.read_bytes()
     target = json.loads(catalog).get(version)
     require(target is not None, "Unknown build target.")
-    require(target.get("enabled") is True, "Build target is disabled.")
+    require(target.get("enabled") is True and version != "3.11.18", "Build target is disabled.")
     qualification = target.get("qualification")
     require(isinstance(qualification, dict) and qualification.get("status") == "qualified"
             and re.fullmatch(r"[1-9][0-9]*", str(qualification.get("run", "")))
             and qualification.get("evidence"),
             "Build target has no qualification record.")
     if version == "3.12.16":
-        resolved = qualification_312_target()
+        resolved = profiled_qualification_target("3.12.16", QUALIFICATION_312)
         require(qualification["run"] == "50913298772"
                 and qualification["qualificationProfileSha256"] == resolved["qualificationProfileSha256"]
                 and qualification["bootstrapManifestSha256"] == resolved["bootstrapManifestSha256"],
@@ -103,7 +104,7 @@ def bootstrap_pins(target, *, qualification=False):
             ("candidate", "3.13.18", "3.14.11", "x64", "standard")
             and (target["bootstrap"], target["bootstrapArchitecture"]) == ("3.14.11", "x64")
             and (target["targetVersion"] == "3.13.18" or
-                 qualification and target["targetVersion"] == "3.12.16"),
+                 qualification and target["targetVersion"] in ("3.12.16", "3.11.18")),
             "Unexpected bootstrap qualification pair.")
     return {
         "candidateSha256": hashlib.sha256(candidate_bytes).hexdigest(),
@@ -115,22 +116,23 @@ def bootstrap_pins(target, *, qualification=False):
     }
 
 
-def qualification_312_target():
-    profile = QUALIFICATION_312.read_bytes()
+def profiled_qualification_target(version, path):
+    profile = path.read_bytes()
     target = json.loads(profile)
     require((target["targetVersion"], target["architecture"], target["buildMode"], target["runner"]) ==
-            ("3.12.16", "x64", "standard", "windows-2022"), "Unexpected 3.12.16 qualification configuration.")
-    validate_target_manifest(target, "3.12.16")
+            (version, "x64", "standard", "windows-2022"), f"Unexpected {version} qualification configuration.")
+    validate_target_manifest(target, version)
     pins = bootstrap_pins(target, qualification=True)
     require(pins["candidateSha256"] == target["bootstrapManifestSha256"],
             "Bootstrap manifest differs from the qualified input.")
-    return {**target, "target": "3.12.16 x64", "qualificationProfileSha256": hashlib.sha256(profile).hexdigest(),
+    return {**target, "target": f"{version} x64", "qualificationProfileSha256": hashlib.sha256(profile).hexdigest(),
             "bootstrapQualification": pins}
 
 
 def bootstrap_qualification_target(version):
-    if version == "3.12.16":
-        return qualification_312_target()
+    profiles = {"3.12.16": QUALIFICATION_312, "3.11.18": QUALIFICATION_311}
+    if version in profiles:
+        return profiled_qualification_target(version, profiles[version])
     require(version == "3.13.18", "Unknown bootstrap qualification target.")
     target = build_target("3.13.18")
     qualification = target.pop("qualification")

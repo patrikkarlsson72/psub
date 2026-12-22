@@ -9,6 +9,7 @@ on:
         options:
           - '3.13.18'
           - '3.12.16'
+          - '3.11.18'
         default: '3.13.18'
       approval:
         description: Reviewer policy (Solo requires individual authorization)
