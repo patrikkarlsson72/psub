@@ -1,6 +1,6 @@
 # PSUB4 implementation plan
 
-PSUB4-A is implemented for review. The later steps remain draft. Qualify new bootstrap and target pairs explicitly. Add independent team operation before granting access to private promotion, signing or customer delivery.
+PSUB4-A is merged. PSUB4-B is closed. PSUB4-C is planned, and PSUB4-D through F remain draft. Qualify new bootstrap and target pairs explicitly. Add independent team operation before granting access to private promotion, signing or customer delivery.
 
 ## Starting point
 
@@ -24,16 +24,39 @@ Acceptance requires local checks that an approved version resolves to the record
 
 ## B. Bootstrap qualification
 
-PSUB4-B is approved for standard 3.11.18, 3.12.16 and 3.13.18 x64 with the pinned 3.14.11 x64 NuGet bootstrap. The operator catalog binds those pairs to runs 51064589136, 50913298772 and 50896971070, respectively. All three passed focused upgrade checks, and 3.11.18 also passed a clean offline installation. Local CLI and GUI policy and earlier target approvals retain their scope. [Bootstrap review](PSUB4-B-BOOTSTRAP-REVIEW.md) · [Approved hosted result](PSUB4-B-HOSTED-QUALIFICATION.md#approved-hosted-result) · [3.12.16 qualification](PSUB4-B-312-HOSTED-QUALIFICATION.md) · [3.11.18 qualification](PSUB4-B-311-HOSTED-QUALIFICATION.md)
+PSUB4-B closed with PR #26 merged to `main` at `790a624`. The catalog enables standard 3.11.18, 3.12.16 and 3.13.18 x64 with the pinned 3.14.11 x64 NuGet bootstrap. The operator catalog binds those pairs to runs 51064589136, 50913298772 and 50896971070, respectively. All three passed focused upgrade checks, and 3.11.18 also passed a clean offline installation. Local CLI and GUI policy and earlier target approvals retain their scope. [Merged PR #26](https://github.com/patrikkarlsson72/psub/pull/26) · [Bootstrap review](PSUB4-B-BOOTSTRAP-REVIEW.md) · [Approved hosted result](PSUB4-B-HOSTED-QUALIFICATION.md#approved-hosted-result) · [3.12.16 qualification](PSUB4-B-312-HOSTED-QUALIFICATION.md) · [3.11.18 qualification](PSUB4-B-311-HOSTED-QUALIFICATION.md)
 
 Propose qualification per target, architecture and build mode. Start with existing discovery, helper, venv, pip, TLS and documentation probes. Use an end-to-end build and focused installer checks only where the bootstrap or dependency changes affect an enabled pair. Compare to the approved Build Evidence and record the reason for each new check. Enabling a new pair requires reviewed pins and a qualification record. Keep the prior entry available only while it remains acceptable under the reviewed security policy.
 
 ## C. Team operation and synthetic reliability
 
-- **Synthetic reliability.** The earlier Solo pilot passed both approvals and promotion. The later exact approval passed on run 50825752907, then the synthetic encryption round trip failed before candidate upload. The cause remains unknown. Review the fixed diagnostics merged in PR #16 and use targeted local evidence first. Any later hosted validation must be explicitly authorized and use synthetic bytes. Record the operation-specific failure or demonstrate matching fixture and ciphertext digests through both gates. [PSUB3-D record](../RELEASE-OPERATOR-GUIDE.md#psub3-d-operator-validation-record)
-- **Independent team validation.** Assign separate accounts for the dispatcher, build reviewer and release reviewer. Use individual GitHub accounts and credentials. Give trusted dispatchers write access and scope reviewers to the appropriate protected-main environments. Verify self-review prevention, disabled bypass, and reviewed workflow and catalog changes before team rollout. The last review found a PR requirement on `main` with zero required approving reviews. Agree on and verify the team PR review policy before giving additional operator write access. [Operator onboarding](../RELEASE-OPERATOR-GUIDE.md#onboard-a-colleague)
+Live independent team validation is pending until separate build and release reviewers are available. The read-only walkthrough uses retained evidence and can proceed in the meantime.
 
-Keep separate, request-bound build and release decisions. Bind the release review to one producing run and attempt, exact artifact ID and digest, and destination. Treat a rejected, substituted or expired candidate as ineligible. Use retained Windows evidence for retrieval and local decryption with its authorized recipient. Record independent synthetic promotion and a colleague's active dispatch, monitoring and verification time against the five-minute target, excluding build and reviewer wait.
+### Read-only colleague walkthrough
+
+Send one message with the operator guide link, the retained synthetic run, and the task to find its status and match the promoted fixture SHA-256. Use [Solo pilot 50769023679](https://github.com/patrikkarlsson72/psub/actions/runs/50769023679) for the screen flow and artifact checks. For Windows evidence use [3.11.18 run 51064589136](PSUB4-B-311-HOSTED-QUALIFICATION.md#hosted-result). The colleague locates the artifact and compares the outer archive digest. The existing authorized recipient demonstrates local decryption and the inner candidate digest check. If Actions retention has expired, use the retained verified copy or its recorded digests. Give the colleague a run link and artifact IDs up front. [Read-only walkthrough](../RELEASE-OPERATOR-GUIDE.md#onboard-a-colleague)
+
+### Prerequisites for an independent pilot
+
+The settings check at PSUB4-B closeout found `psub3-build` without protection rules, no `psub3-release`, and an active PR rule on `main` requiring zero approving reviews. Before scheduling a pilot or granting collaborator write access, the owner reviews the PR approval policy and verifies the applied rules. The owner assigns three separate GitHub accounts and verifies both independent environments have the named reviewer, prevention of self-review, administrator bypass disabled and deployments restricted to `main`. Keep the existing Solo path for separately authorized builds. GitHub requires repository write access for manual dispatch. The read-only walkthrough can proceed while these settings await separate authorization. [GitHub environment settings](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) · [GitHub manual dispatch](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
+
+| Role | One action during the authorized pilot |
+|---|---|
+| Colleague as dispatcher | Run **PSUB3-B preflight** on protected `main` with `synthetic` and **Independent**, then share the single run link. |
+| Build reviewer | Open **Build approval**, verify the unmodified request and its SHA-256, then approve only `psub3-build` with the exact request-bound comment. |
+| Release reviewer | Open **Release approval**, verify the request, successful receipt, run and attempt, exact candidate ID, fixture and ciphertext SHA-256 values, and destination. Approve only `psub3-release` with its exact request-bound comment. |
+
+Use the [dispatch instructions](../RELEASE-OPERATOR-GUIDE.md#dispatch-approve-and-monitor) and [promotion instructions](../RELEASE-OPERATOR-GUIDE.md#approve-and-verify-synthetic-promotion) as the screen-by-screen guide. Pause on a rejected or missing review, a failed step, an expired artifact or any identity or digest mismatch. Record the safe failing stage. Any replacement run needs separate authorization and fresh approvals.
+
+### Synthetic reliability and acceptance
+
+Reuse the successful Solo pilot and the retained local checks for approval comments, immutable requests, promotion integrity and operation-specific GnuPG diagnostics. Run 50824965110 failed at approval comment binding. Run 50825752907 passed approval and failed during synthetic evidence generation. The failing operation remains unknown. Review the diagnostics merged in PR #16 first. Combine hosted reliability and the independent walkthrough in one separately authorized synthetic run. A failed run records the operation named by the safe diagnostic and leaves reliability open. [PSUB3-D evidence](../RELEASE-OPERATOR-GUIDE.md#psub3-d-operator-validation-record) · [Diagnostic change](https://github.com/patrikkarlsson72/psub/pull/16)
+
+- **Independent approvals.** Record the three distinct accounts, protected ref, commit, run and attempt 1, both environment decisions and immutable request IDs and digests.
+- **Reliable synthetic promotion.** Record the candidate and promoted artifact IDs, candidate ciphertext digest, and matching approved, candidate and promoted fixture ZIP digests. Require a successful round trip and promotion with the exact approved destination.
+- **Five minutes of active operator effort.** Time the colleague’s dispatch, status lookup, artifact retrieval and checksum verification, including the retained Windows evidence walkthrough. Log time spent by the authorized recipient on decryption separately and include it in the walkthrough total. Exclude runner and reviewer waiting. Record where extra help was needed and keep the handoff to the run link, artifact IDs, result and elapsed active time.
+
+The first-pass deliverable is the walkthrough and checklist. Repository settings, the timed exercise and hosted validation require their own authorization.
 
 ## D. Private artifact storage
 
@@ -57,4 +80,4 @@ Plan authenticated downloads with entitlement expiry and revocation. Deliver the
 
 ## Review decisions
 
-Review the initial version selection and catalog. Agree on the team roles before enabling independent operation. Select storage and signing services only after reviewing their access and cost model. Approve the customer artifact contract and delivery controls before any commercial publication. The later draft steps authorize planning only.
+Agree on the team roles and PR review policy before enabling independent operation. Select storage and signing services only after reviewing their access and cost model. Approve the customer artifact contract and delivery controls before any commercial publication. The later draft steps authorize planning only.
