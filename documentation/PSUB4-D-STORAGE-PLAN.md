@@ -40,10 +40,20 @@ Synthetic objects expire after 14 days and audit logs after 90 days. Noncurrent 
 ## Implementation sequence after authorization
 
 1. **Approve the inputs.** Identify the approved AWS account and billing owner, an existing named AWS verifier role, and the producing run ID. Use one attempt-1 synthetic candidate whose independent build and release approvals, receipt, artifact ID, approved destination and SHA-256 are verified. The historical Solo fixture is useful for rehearsal. Live independent review remains pending until separate build and release reviewers are available.
-2. **Prepare the protected transfer.** In a separately reviewed change, add the reusable `.github/workflows/psub4-d-storage-pilot.yml` and a manual caller on protected `main`. Configure `psub4-d-storage-pilot` with the independent release reviewer, self-review prevention, no administrator bypass and deployment restricted to `main`. Verify these settings before any dispatch. The caller must verify the source run's two independent decisions and immutable request and bind the transfer approval to the exact run/attempt, candidate artifact ID, fixture bytes and S3 destination. Only the gated transfer job gets `id-token: write`. The current build workflows stay outside this path. This change contains no workflow, so the new OIDC trust has no matching PSUB job yet.
+2. **Prepare the protected transfer.** Review the [reusable storage workflow](../.github/workflows/psub4-d-storage-pilot.yml) and its [manual caller](../.github/workflows/psub4-d-synthetic-transfer.yml) on protected `main`. Configure `psub4-d-storage-pilot` with the independent release reviewer, self-review prevention, no administrator bypass and deployment restricted to `main`. Verify these settings before any dispatch. The caller must verify the source run's two independent decisions and immutable request and bind the transfer approval to the exact run/attempt, candidate artifact ID, fixture bytes and S3 destination. Only the gated transfer job gets `id-token: write`. The current build workflows stay outside this path.
 3. **Review the infrastructure.** Create the budget stack first in `us-east-1`, then review the storage change set for `eu-north-1`. Reuse the account's GitHub OIDC provider if it already trusts `sts.amazonaws.com`. Select `Create` only if it is absent. Pass the approved run ID and verifier ARN at deployment time. Review the S3 and audit bucket policies, confirm CloudTrail logging and budget recipients, and allow time for S3 versioning to propagate before writing. Retain the buckets and policies during stack removal so teardown does not erase the evidence. [S3 versioning propagation](https://docs.aws.amazon.com/AmazonS3/latest/userguide/manage-versioning-examples.html)
 4. **Transfer one fixture.** After manual approval, request a short STS session through GitHub OIDC. Verify the fixture SHA-256 and upload it with one `PutObject` using `If-None-Match: *` and the Standard class. Verify the exact returned version by downloading and hashing the bytes. On an existing key, use its version ID for read-back and treat equal bytes as idempotent. Stop on a changed digest or ambiguous concurrent activity. The verifier reads the same version independently. [S3 conditional write behavior](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html)
 5. **Record acceptance and close access.** Verify that an unconditional upload is denied, a conditional repeat cannot replace the existing bytes, another artifact key is outside the role, and an anonymous reader is denied. Correlate the authorized upload and read with CloudTrail events. A storage administrator can exercise delete-marker recovery on a separate synthetic test key without granting delete to the transfer role. Record run/attempt, commit, receipt, both producing approvals, transfer approval, Actions artifact ID, storage key and version ID, byte count, SHA-256, audit event and recovery result. Retain the approval and verification record privately, remove the pilot transfer role once the exercise closes, and keep the billing alert while retained resources incur cost. [Release record template](release_record_template.md)
+
+### Protected transfer setup
+
+Before enabling the manual caller, verify that `main` is protected and that the `psub4-d-storage-pilot` GitHub environment allows deployments only from `main`. Require the source release reviewer, enable self-review prevention, and disable administrator bypass. The dispatcher must be someone other than the source release reviewer. The workflow checks both the exact review comment and the reviewer's identity before requesting AWS credentials.
+
+Set the repository variable `PSUB4_D_APPROVED_RUN_ID` to the storage stack's `ApprovedSyntheticRunId`. Store the stack outputs `ArtifactBucketName` and `TransferRoleArn` in the GitHub secrets `PSUB4_D_ARTIFACT_BUCKET` and `PSUB4_D_TRANSFER_ROLE_ARN`. These values are destination identifiers. AWS authenticates the job using OIDC. Set the repository variable `PSUB4_D_ENABLE_STORAGE_PILOT` to `true` after the setup and pilot dispatch have been authorized.
+
+Dispatch **PSUB4-D synthetic transfer** with the approved run ID and the candidate artifact ID from its source release request. The summary shows the fixture digest, destination digest, and exact comment for the transfer approval. In the private pilot record, use the JSON fields `region`, `bucket`, `role`, `account` (the 12-digit role owner as a string), and `key` to represent the destination. Compare the summary digest with the output of `jq -S . destination.json | sha256sum` before approving. The job verifies the same request and source evidence again after the gate.
+
+The transfer log reports whether it verified a newly created version or a matching existing version. Use the private verifier and CloudTrail records to capture and independently verify the version ID, key and transfer session (`psub4-d-<transfer-run-id>-1`). Keep those records outside the public GitHub logs and artifacts.
 
 ### Local validation
 
@@ -54,7 +64,14 @@ cfn-lint -r eu-north-1 -t infrastructure/psub4-d/pilot.yaml
 cfn-lint -r us-east-1 -t infrastructure/psub4-d/budget.yaml
 ```
 
-Local lint checks template structure and regional resource availability. AWS deployment, OIDC exchange, audit delivery and alert behavior remain pilot acceptance checks.
+Validate the transfer workflows and run the offline approval and S3 tests.
+
+```sh
+actionlint .github/workflows/psub4-d-synthetic-transfer.yml .github/workflows/psub4-d-storage-pilot.yml
+python3 -m unittest discover -s tests -p test_psub4_storage_pilot.py
+```
+
+Local lint checks workflow and template structure and regional resource availability. AWS deployment, OIDC exchange, audit delivery and alert behavior remain pilot acceptance checks.
 
 ## Future customer downloads
 
