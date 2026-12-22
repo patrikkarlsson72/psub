@@ -126,42 +126,142 @@ class SourceEvidenceTests(unittest.TestCase):
 
 
 class TransferTests(unittest.TestCase):
-    def exercise_transfer(self, *, existing=False, put_error="PreconditionFailed", readback=b"fixture", current="v1"):
-        target = {"bucket": "example-bucket", "key": "synthetic/123/attempt-1/fixture.zip", "account": "111122223333"}
-        with tempfile.TemporaryDirectory() as directory:
-            fixture = Path(directory) / "fixture.zip"
-            fixture.write_bytes(b"fixture")
+    def setUp(self):
+        work = self.enterContext(tempfile.TemporaryDirectory())
+        self.fixture = Path(work) / "fixture.zip"
+        self.fixture.write_bytes(b"fixture")
+        self.target = {"bucket": "example-bucket", "key": "synthetic/123/attempt-1/fixture.zip",
+                       "account": "111122223333"}
+        self.record = {
+            "destination": self.target, "run": "987", "attempt": 1,
+            "source": {"run": "123", "attempt": 1, "candidateId": "456", "commit": "a" * 40,
+                       "releaseRequestSha256": "b" * 64, "fixtureSha256": pilot.digest(self.fixture), "bytes": 7},
+        }
+        self.request_sha = "c" * 64
+        self.receipt_key = "receipts/synthetic/123/attempt-1/transfer-987.json"
+        self.objects = {}
+        self.calls = []
+        self.after_read = None
+        self.conflict = False
+        self.receipt_failure = False
+        self.enterContext(patch.object(pilot.subprocess, "run", side_effect=self.aws))
 
-            def aws(args, **kwargs):
-                self.assertIn("--expected-bucket-owner", args)
-                operation = args[2]
-                if operation == "put-object":
-                    self.assertEqual(args[args.index("--if-none-match") + 1], "*")
-                    self.assertIn("--checksum-sha256", args)
-                    if existing:
-                        return Mock(returncode=254,
-                                    stderr=f"({put_error}) when calling the PutObject operation:".encode())
-                if operation == "get-object":
-                    self.assertEqual(args[args.index("--version-id") + 1], "v1")
-                    Path(args[-1]).write_bytes(readback)
-                if operation == "head-object" and (not existing or command.call_count == 4):
-                    return Mock(returncode=0, stdout=json.dumps({"VersionId": current}))
-                return Mock(returncode=0, stdout=b'{"VersionId":"v1","ContentLength":7}')
+    def aws(self, args, **kwargs):
+        self.assertIn("--expected-bucket-owner", args)
+        operation = args[2]
+        key = args[args.index("--key") + 1]
+        self.calls.append((operation, key))
+        if operation == "put-object":
+            self.assertEqual(args[args.index("--if-none-match") + 1], "*")
+            self.assertEqual(args[args.index("--server-side-encryption") + 1], "AES256")
+            body = Path(args[args.index("--body") + 1]).read_bytes()
+            self.assertEqual(args[args.index("--checksum-sha256") + 1],
+                             pilot.base64.b64encode(bytes.fromhex(pilot.sha256(body))).decode())
+            if self.conflict and key == self.target["key"]:
+                return self.error("ConditionalRequestConflict", "PutObject")
+            if self.receipt_failure and key == self.receipt_key:
+                return self.error("AccessDenied", "PutObject")
+            if key in self.objects:
+                return self.error("PreconditionFailed", "PutObject")
+            version = "receipt-v1" if key == self.receipt_key else "fixture-v1"
+            metadata = json.loads(args[args.index("--metadata") + 1]) if "--metadata" in args else {}
+            self.objects[key] = (version, body, metadata)
+        if key not in self.objects:
+            return self.error("NoSuchKey", "GetObject")
+        version, body, metadata = self.objects[key]
+        if operation == "get-object":
+            if key == self.target["key"]:
+                self.assertIn(f"--version-id={version}", args)
+            Path(args[-1]).write_bytes(body)
+            if key == self.target["key"] and self.after_read:
+                self.objects[key] = self.after_read
+        return Mock(returncode=0, stdout=json.dumps(
+            {"VersionId": version, "ContentLength": len(body), "Metadata": metadata},
+        ))
 
-            with patch.object(pilot.subprocess, "run", side_effect=aws) as command:
-                return pilot.put_and_verify(target, fixture, pilot.digest(fixture), 7)
+    @staticmethod
+    def error(code, operation):
+        return Mock(returncode=254,
+                    stderr=f"An error occurred ({code}) when calling the {operation} operation:".encode())
 
-    def test_create_and_idempotent_repeat(self):
-        self.assertFalse(self.exercise_transfer())
-        self.assertTrue(self.exercise_transfer(existing=True))
+    def transfer(self, **overrides):
+        return pilot.put_and_verify({**self.record, **overrides}, self.fixture, self.request_sha)
+
+    def test_receipt_contains_exact_verified_transfer_and_is_written_after_readback(self):
+        self.assertFalse(self.transfer())
+        self.assertEqual(self.calls, [
+            ("put-object", self.target["key"]), ("get-object", self.target["key"]),
+            ("head-object", self.target["key"]), ("put-object", self.receipt_key),
+        ])
+        self.assertEqual(json.loads(self.objects[self.receipt_key][1]), {
+            "schemaVersion": 1,
+            "transfer": {"run": "987", "attempt": 1, "requestSha256": self.request_sha},
+            "source": {key: self.record["source"][key]
+                       for key in ("run", "attempt", "commit", "candidateId", "releaseRequestSha256")},
+            "object": {"bucket": self.target["bucket"], "key": self.target["key"], "versionId": "fixture-v1",
+                       "sha256": pilot.digest(self.fixture), "bytes": 7},
+        })
+
+    def test_412_with_matching_prior_receipt_reverifies_without_rewriting(self):
+        self.transfer()
+        self.calls.clear()
+        self.request_sha = "d" * 64
+        self.assertTrue(self.transfer(run="988"))
+        self.assertEqual(self.calls, [
+            ("put-object", self.target["key"]), ("head-object", self.target["key"]),
+            ("get-object", self.receipt_key), ("get-object", self.target["key"]),
+            ("head-object", self.target["key"]),
+        ])
+        self.assertNotIn("receipts/synthetic/123/attempt-1/transfer-988.json", self.objects)
+
+    def test_412_with_identical_fixture_and_no_receipt_fails_closed(self):
+        self.receipt_failure = True
+        with self.assertRaisesRegex(ValueError, "put-object failed"):
+            self.transfer()
+        self.receipt_failure = False
+        self.calls.clear()
+        with self.assertRaisesRegex(ValueError, "412 without a matching verified receipt"):
+            self.transfer(run="988")
+        self.assertNotIn(("get-object", self.target["key"]), self.calls)
+        self.assertNotIn(self.receipt_key, self.objects)
+
+    def test_412_rejects_receipt_for_other_version_or_source(self):
+        self.transfer()
+        version, body, metadata = self.objects[self.target["key"]]
+        self.objects[self.target["key"]] = ("fixture-v2", body, metadata)
+        with self.assertRaisesRegex(ValueError, "matching verified receipt"):
+            self.transfer(run="988")
+        self.objects[self.target["key"]] = (version, body, metadata)
+        source = {**self.record["source"], "candidateId": "other-artifact"}
+        with self.assertRaisesRegex(ValueError, "matching verified receipt"):
+            self.transfer(run="988", source=source)
+
+    def test_412_rejects_missing_or_mismatched_transfer_metadata(self):
+        self.transfer()
+        version, body, metadata = self.objects[self.target["key"]]
+        for revised in ({}, {**metadata, "request-sha256": "d" * 64}):
+            with self.subTest(metadata=revised):
+                self.objects[self.target["key"]] = (version, body, revised)
+                with self.assertRaisesRegex(ValueError, "matching verified receipt"):
+                    self.transfer(run="988")
 
     def test_conflict_digest_and_version_changes_fail(self):
+        self.conflict = True
         with self.assertRaisesRegex(ValueError, "put-object failed"):
-            self.exercise_transfer(existing=True, put_error="ConditionalRequestConflict")
-        with self.assertRaisesRegex(ValueError, "Stored version differs"):
-            self.exercise_transfer(existing=True, readback=b"changed")
+            self.transfer()
+        self.assertFalse(self.objects)
+        self.conflict = False
+        self.after_read = ("fixture-v2", b"fixture", {})
         with self.assertRaisesRegex(ValueError, "current S3 version changed"):
-            self.exercise_transfer(current="v2")
+            self.transfer()
+        self.assertNotIn(self.receipt_key, self.objects)
+        self.objects.clear()
+        self.after_read = None
+        self.transfer()
+        version, _, metadata = self.objects[self.target["key"]]
+        self.objects[self.target["key"]] = (version, b"changed", metadata)
+        with self.assertRaisesRegex(ValueError, "Stored version differs"):
+            self.transfer(run="988")
 
 
 if __name__ == "__main__":

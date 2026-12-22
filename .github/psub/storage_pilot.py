@@ -194,6 +194,7 @@ def s3(target, operation, *args):
         ["aws", "s3api", operation, "--no-cli-pager", "--output", "json", "--region", REGION,
          "--bucket", target["bucket"], "--key", target["key"], "--expected-bucket-owner", target["account"],
          *args], capture_output=True, timeout=45, check=False,
+        env={**os.environ, "AWS_CLI_ERROR_FORMAT": "legacy"},
     )
     if result.returncode:
         if operation == "put-object" and re.search(
@@ -210,26 +211,82 @@ def version_id(response):
     return version
 
 
-def put_and_verify(target, fixture, expected_sha, expected_size):
+def put_object(target, path, checksum, content_type, *args):
+    return s3(target, "put-object", "--body", str(path), "--if-none-match", "*",
+              "--storage-class", "STANDARD", "--server-side-encryption", "AES256",
+              "--checksum-sha256", base64.b64encode(bytes.fromhex(checksum)).decode("ascii"),
+              "--content-type", content_type, *args)
+
+
+def receipt_target(target, transfer_run):
+    require(re.fullmatch(r"[1-9][0-9]{0,19}", transfer_run), "Invalid receipt transfer run.")
+    prefix, _, _ = target["key"].rpartition("/")
+    return {**target, "key": f"receipts/{prefix}/transfer-{transfer_run}.json"}
+
+
+def receipt_evidence(record, version):
+    target, source = record["destination"], record["source"]
+    return {
+        "schemaVersion": 1,
+        "source": {key: source[key] for key in ("run", "attempt", "commit", "candidateId", "releaseRequestSha256")},
+        "object": {"bucket": target["bucket"], "key": target["key"], "versionId": version,
+                   "sha256": source["fixtureSha256"], "bytes": source["bytes"]},
+    }
+
+
+def verify_prior_receipt(record, current, version, path):
+    source, target = record["source"], record["destination"]
+    require(current["ContentLength"] == source["bytes"], "Existing S3 object size differs from the approved fixture.")
+    try:
+        metadata = current.get("Metadata", {})
+        original_run = metadata.get("transfer-run", "")
+        version_id(s3(receipt_target(target, original_run), "get-object", "--checksum-mode", "ENABLED", str(path)))
+        require(path.stat().st_size <= 4096, "Unexpected receipt size.")
+        receipt = json.loads(path.read_bytes())
+        transfer = receipt["transfer"]
+        require(
+            receipt == {**receipt_evidence(record, version), "transfer": transfer}
+            and transfer["attempt"] == 1
+            and transfer["run"] == original_run
+            and re.fullmatch(r"[a-f0-9]{64}", transfer["requestSha256"])
+            and metadata.get("request-sha256") == transfer["requestSha256"],
+            "Receipt does not match the source, version and original transfer.",
+        )
+    except (ValueError, KeyError, TypeError, OSError) as exc:
+        raise ValueError("S3 returned 412 without a matching verified receipt for the current version.") from exc
+
+
+def put_and_verify(record, fixture, request_sha):
+    source, target = record["source"], record["destination"]
+    expected_sha, expected_size = source["fixtureSha256"], source["bytes"]
     require(fixture.stat().st_size == expected_size and digest(fixture) == expected_sha,
             "Fixture changed after transfer approval.")
-    checksum = base64.b64encode(bytes.fromhex(expected_sha)).decode("ascii")
-    response = s3(target, "put-object", "--body", str(fixture), "--if-none-match", "*",
-                  "--storage-class", "STANDARD", "--server-side-encryption", "AES256",
-                  "--checksum-sha256", checksum, "--content-type", "application/zip")
-    already_present = response is None
-    if already_present:
-        response = s3(target, "head-object")
-        require(response["ContentLength"] == expected_size,
-                "Existing S3 object size differs from the approved fixture.")
-    version = version_id(response)
+    receipt_destination = receipt_target(target, record["run"])
+    metadata = {"transfer-run": record["run"], "request-sha256": request_sha}
+    inserted = put_object(target, fixture, expected_sha, "application/zip", "--metadata", json.dumps(metadata))
+    current = s3(target, "head-object") if inserted is None else inserted
+    version = version_id(current)
     with TemporaryDirectory() as work:
+        receipt_path = Path(work) / "receipt.json"
+        if inserted is None:
+            verify_prior_receipt(record, current, version, receipt_path)
         readback = Path(work) / "fixture.zip"
-        fetched = s3(target, "get-object", "--version-id", version, "--checksum-mode", "ENABLED", str(readback))
+        fetched = s3(target, "get-object", f"--version-id={version}", "--checksum-mode", "ENABLED", str(readback))
         require(version_id(fetched) == version and readback.stat().st_size == expected_size
                 and digest(readback) == expected_sha, "Stored version differs from the approved fixture.")
-    require(version_id(s3(target, "head-object")) == version, "The current S3 version changed during verification.")
-    return already_present
+        if inserted is not None:
+            require(fetched.get("Metadata") == metadata, "Stored transfer metadata differs from the approved request.")
+        require(version_id(s3(target, "head-object")) == version, "The current S3 version changed during verification.")
+        if inserted is not None:
+            receipt = {
+                **receipt_evidence(record, version),
+                "transfer": {"run": record["run"], "attempt": record["attempt"], "requestSha256": request_sha},
+            }
+            receipt_path.write_bytes(request_bytes(receipt))
+            stored = put_object(receipt_destination, receipt_path, digest(receipt_path), "application/json")
+            require(stored is not None, "A receipt already exists for the newly verified S3 version.")
+            version_id(stored)
+    return inserted is None
 
 
 def main(operation, env):
@@ -262,11 +319,11 @@ def main(operation, env):
         output("account", account)
     elif operation == "transfer":
         record_path = work / "request.json"
-        require(digest(record_path) == env["PSUB_TRANSFER_REQUEST_SHA"], "Verified transfer record changed.")
+        request_sha = env["PSUB_TRANSFER_REQUEST_SHA"]
+        require(digest(record_path) == request_sha, "Verified transfer record changed.")
         record = json.loads(record_path.read_bytes())
-        source = record["source"]
-        existing = put_and_verify(record["destination"], work / "fixture.zip", source["fixtureSha256"], source["bytes"])
-        print("Existing S3 version verified." if existing else "New S3 version verified.")
+        existing = put_and_verify(record, work / "fixture.zip", request_sha)
+        print("Existing S3 version and receipt verified." if existing else "New S3 version verified and receipt stored.")
     else:
         raise ValueError("Unknown storage pilot operation.")
 

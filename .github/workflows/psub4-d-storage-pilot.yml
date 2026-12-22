@@ -87,7 +87,7 @@ jobs:
           role-duration-seconds: 900
           unset-current-credentials: true
           mask-aws-account-id: true
-      - name: Conditionally put and verify the exact S3 version
+      - name: Transfer, verify, and record the exact S3 version
         env:
           PSUB_TRANSFER_REQUEST_SHA: ${{ needs.prepare-transfer.outputs.request-sha }}
           AWS_MAX_ATTEMPTS: '1'
