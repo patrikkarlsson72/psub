@@ -2,6 +2,12 @@
 
 PSUB3 is closed with documented limitations. The public-repository plan was based on `main` at `fe8b61f840da96aecb16f957fdbad6ea48c535be`. The [closeout](#psub3-closeout) records the approved qualification and the work carried into PSUB4.
 
+## Architecture review
+
+The PSUB3 hosted path aligns with the [authoritative architecture](../HANDOVER.md#authoritative-architecture). The open-source repository is public. Operators use GitHub Actions for builds, approval records and artifact retrieval, with local verification and decryption and no AWS dependency. Reuse protected manual dispatch, request-bound build and release reviews, run and attempt checks, immutable artifact IDs, SHA-256 checks, OpenPGP encryption, terminal receipts, Build Evidence and the Windows qualification results.
+
+The release gate was exercised with a synthetic fixture in GitHub Actions. Real Windows builds ended at encrypted qualification handoff. The successful Solo run establishes evidence for that path. Independent approvals, synthetic reliability and the timed colleague walkthrough remain open in PSUB4-C.
+
 ## Baseline and scope
 
 Carry forward the PSUB0 audit, PSUB1 Windows provisioning and installer approvals, and the closed PSUB2-A–E regression and qualification results. The `Script/` tree on the planning base is `ccf91f9c052eb0c9ccd8adc2a25392f1094471ee`, the production tree accepted in PSUB2-E. Reuse its unattended Windows PowerShell 5.1 CLI, terminal receipt, artifact validation, and Build Evidence. The local PowerShell UI and landing page keep their existing workflows. The approved installers and reference VM evidence remain on the external SSD. [Handover](../HANDOVER.md) · [PSUB0 audit](PSUB0-TECHNICAL-AUDIT.md) · [PSUB2-E final review](PSUB2-E-FINAL-REVIEW.md)
@@ -67,7 +73,7 @@ The hosted checks cover the change in runner OS, image, workflow, and artifact t
 
 ## PSUB4 — Private commercial artifact distribution
 
-Design customer distribution and durable private artifact storage in PSUB4. Carry forward separate release approval, immutable artifact identity and digest verification. Decide retention, access logging, integrity protection and short-lived promotion credentials as part of that work. Preserve the release record and evidence before Actions staging expires. [Release record template](release_record_template.md)
+Reserve private S3 in Stockholm for future commercial distribution. Customers purchase prebuilt, verified and signed installers through a dedicated delivery channel without GitHub Actions access. Carry separate release approval, immutable artifact identity and digest verification into the commercial design. Preserve internal release records and evidence through the approved private handoff before Actions retention expires. [Release record template](release_record_template.md)
 
 Define a separately approved customer artifact contract covering supported Windows versions, upgrade and rollback, offline or enterprise deployment, release cadence and support lifetime. Scope the standalone MSI separately once the customer artifact contract is agreed. Inventory CPython and bundled third-party components, retain applicable licenses and notices, and review redistribution rights for each bundled dependency, including Microsoft runtime files. Review branding and trademark use before choosing a product name or customer-facing installer identity. [Handover backlog](../HANDOVER.md#future-backlog) · [Python licenses](https://docs.python.org/3/license.html) · [PSF trademark policy](https://www.python.org/psf/trademarks/) · [Microsoft redistribution documentation](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files)
 
