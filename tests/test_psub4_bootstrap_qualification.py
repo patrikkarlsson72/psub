@@ -7,7 +7,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from test_psub3_preflight import context, decision
-from approval import (BOOTSTRAP_CANDIDATE, BOOTSTRAP_QUALIFICATION, OPERATOR_WORKFLOW, QUALIFICATION_WORKFLOW,
+from approval import (BOOTSTRAP_CANDIDATE, BOOTSTRAP_QUALIFICATION, OPERATOR_WORKFLOW, QUALIFICATION_311,
+                      QUALIFICATION_WORKFLOW, TARGET_CATALOG,
                       digest, request_bytes, request_record, reviewer_for)
 from preflight import provision
 
@@ -54,9 +55,25 @@ class BootstrapQualificationTests(unittest.TestCase):
                 ValueError, "inputs differ from the approved qualification",
             ):
                 request_record(operator_context(PSUB_TARGET_VERSION="3.12.16"), "build")
-        for version in ("", "3.11.18", "3.12.17"):
+        for version in ("", "3.11.19", "3.12.17"):
             with self.subTest(version=version), self.assertRaisesRegex(ValueError, "Unknown bootstrap qualification target"):
                 request_record(qualification_context(PSUB_TARGET_VERSION=version), "build")
+
+    def test_311_request_binds_its_profile_and_remains_qualification_only(self):
+        record = request_record(qualification_context(PSUB_TARGET_VERSION="3.11.18"), "build")
+        self.assertEqual((record["targetVersion"], record["architecture"], record["bootstrap"]),
+                         ("3.11.18", "x64", "3.14.11"))
+        self.assertEqual(record["qualificationProfileSha256"], digest(QUALIFICATION_311))
+        self.assertEqual(record["bootstrapQualification"]["candidateSha256"], digest(BOOTSTRAP_CANDIDATE))
+        self.assertNotIn("qualification", record)
+        with self.assertRaisesRegex(ValueError, "Unknown build target"):
+            request_record(operator_context(PSUB_TARGET_VERSION="3.11.18"), "build")
+        with tempfile.TemporaryDirectory() as work:
+            catalog = Path(work) / "targets.json"
+            previous = json.loads(TARGET_CATALOG.read_bytes())
+            catalog.write_text(json.dumps({**previous, "3.11.18": previous["3.12.16"]}), encoding="utf-8")
+            with patch("approval.TARGET_CATALOG", catalog), self.assertRaisesRegex(ValueError, "disabled"):
+                request_record(operator_context(PSUB_TARGET_VERSION="3.11.18"), "build")
 
     def test_candidate_request_is_fixed_and_keeps_operator_target_qualified(self):
         record = request_record(qualification_context(), "build")

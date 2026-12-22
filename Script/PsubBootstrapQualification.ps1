@@ -19,10 +19,12 @@ function Read-PsubBootstrapQualification {
     $request = Get-Content -LiteralPath $RequestPath -Raw | ConvertFrom-Json
     $profile = if ($operator) { 'windows-sentinel' } else { 'windows-bootstrap-qualification' }
     $target312 = $request.targetVersion -ceq '3.12.16'
+    $target311 = $qualification -and $request.targetVersion -ceq '3.11.18'
     if ($request.profile -cne $profile -or $request.gate -cne 'build' -or
         $request.ref -cne 'refs/heads/main' -or $request.id -cne "${env:GITHUB_RUN_ID}-1-build" -or
         $request.attempt -ne 1 -or $request.commit -cne $env:GITHUB_SHA -or
-        ($request.targetVersion -cne '3.13.18' -and -not $target312) -or $request.architecture -cne 'x64' -or
+        ($request.targetVersion -cne '3.13.18' -and -not ($target312 -or $target311)) -or
+        $request.architecture -cne 'x64' -or
         $request.buildMode -cne 'standard' -or $request.bootstrap -cne '3.14.11' -or
         $request.bootstrapArchitecture -cne 'x64' -or $request.bootstrapQualification.source -cne 'nuget') {
         throw 'Unexpected bootstrap qualification request.'
@@ -31,10 +33,10 @@ function Read-PsubBootstrapQualification {
     $manifestPath = Join-Path $provisioning 'windows-build-tools.json'
     $candidatePath = Join-Path $provisioning 'bootstrap-3.14.11-candidate.json'
     $pins = $request.bootstrapQualification
-    if ($target312) {
-        $profilePath = Join-Path (Split-Path -Parent $PSScriptRoot) '.github/psub/qualification-3.12.16.json'
+    if ($target312 -or $target311) {
+        $profilePath = Join-Path (Split-Path -Parent $PSScriptRoot) ".github/psub/qualification-$($request.targetVersion).json"
         if ((Get-FileHash -LiteralPath $profilePath -Algorithm SHA256).Hash -ne $request.qualificationProfileSha256) {
-            throw '3.12.16 qualification profile SHA-256 mismatch.'
+            throw "$($request.targetVersion) qualification profile SHA-256 mismatch."
         }
         $targetPins = Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json
         if ($targetPins.bootstrapManifestSha256 -cne $pins.candidateSha256 -or
@@ -42,7 +44,7 @@ function Read-PsubBootstrapQualification {
             $request.sentinel.crt.version -cne $targetPins.sentinel.crt.version -or
             $request.sentinel.crt.files.'vcruntime140.dll' -cne $targetPins.sentinel.crt.files.'vcruntime140.dll' -or
             $request.sentinel.crt.files.'vcruntime140_1.dll' -cne $targetPins.sentinel.crt.files.'vcruntime140_1.dll') {
-            throw '3.12.16 qualification pins differ from the request.'
+            throw "$($request.targetVersion) qualification pins differ from the request."
         }
     }
     if ($operator) {

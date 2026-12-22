@@ -1,0 +1,112 @@
+{
+  "targetVersion": "3.11.18",
+  "architecture": "x64",
+  "buildMode": "standard",
+  "runner": "windows-2022",
+  "sourceUrl": "https://www.python.org/ftp/python/3.11.18/Python-3.11.18.tar.xz",
+  "sourceSha256": "9120e0a653868f6e3698d36cdd99e5a58903ec9469e448f21d98f7b16d8fa290",
+  "bootstrap": "3.14.11",
+  "bootstrapArchitecture": "x64",
+  "manifestSha256": "299ca415e3b6e50af36ccfa8222078fd45d66a8a3910001b463b0294b1b94326",
+  "bootstrapManifestSha256": "5d895c38204699334eada52bb9fa8f01f3fca7ca53f151fb21fe6cda345c2243",
+  "baselineQualification": {
+    "commit": "d1d33089df25006f261389a0712312e832481990",
+    "evidence": "documentation/PSUB2-BC-WINDOWS-QUALIFICATION.md#automated-and-live-gui-checks"
+  },
+  "sentinel": {
+    "sdk": "10.0.26100.0",
+    "sourceSigner": "A035C8C19219BA821ECEA86B64E628F8D684696D",
+    "sourceSignatureUrl": "https://www.python.org/ftp/python/3.11.18/Python-3.11.18.tar.xz.asc",
+    "sourceKeyUrl": "https://keys.openpgp.org/vks/v1/by-fingerprint/A035C8C19219BA821ECEA86B64E628F8D684696D",
+    "diskGiB": {
+      "beforeProvisioning": {
+        "os": 10,
+        "work": 12
+      },
+      "beforeCompilation": {
+        "os": 5,
+        "work": 10
+      },
+      "reserve": {
+        "os": 2,
+        "work": 4
+      }
+    },
+    "crt": {
+      "source": "visual-studio",
+      "version": "14.44.35211.0",
+      "files": {
+        "vcruntime140.dll": "d5e4d9a3e835fa679450145d6a7d94e36573a509317111904d9b3712c30d9066",
+        "vcruntime140_1.dll": "1f2d41c4aa5db0bc33ebf7b66d72943a817d7ce6cbe880502a9403823633093f"
+      }
+    },
+    "inventory": {
+      "artifactNames": [
+        "appendpath.msi",
+        "appendpath.wixpdb",
+        "core.msi",
+        "core.wixpdb",
+        "core_d.msi",
+        "core_d.wixpdb",
+        "core_pdb.msi",
+        "core_pdb.wixpdb",
+        "dev.msi",
+        "dev.wixpdb",
+        "dev_d.msi",
+        "dev_d.wixpdb",
+        "doc.msi",
+        "doc.wixpdb",
+        "exe.msi",
+        "exe.wixpdb",
+        "exe_d.msi",
+        "exe_d.wixpdb",
+        "exe_pdb.msi",
+        "exe_pdb.wixpdb",
+        "lib.msi",
+        "lib.wixpdb",
+        "lib_d.msi",
+        "lib_d.wixpdb",
+        "lib_pdb.msi",
+        "lib_pdb.wixpdb",
+        "path.msi",
+        "path.wixpdb",
+        "pip.msi",
+        "pip.wixpdb",
+        "python-3.11.18-amd64.exe",
+        "python-3.11.18-amd64.wixpdb",
+        "python-3.11.18-embed-amd64.zip",
+        "python.3.11.18.nupkg",
+        "tcltk.msi",
+        "tcltk.wixpdb",
+        "tcltk_d.msi",
+        "tcltk_d.wixpdb",
+        "tcltk_pdb.msi",
+        "tcltk_pdb.wixpdb",
+        "test.msi",
+        "test.wixpdb",
+        "test_d.msi",
+        "test_d.wixpdb",
+        "test_pdb.msi",
+        "test_pdb.wixpdb",
+        "tools.msi",
+        "tools.wixpdb",
+        "ucrt.msi",
+        "ucrt.wixpdb"
+      ],
+      "externalPayloads": [
+        "core_d.msi",
+        "core_pdb.msi",
+        "dev_d.msi",
+        "exe_d.msi",
+        "exe_pdb.msi",
+        "lib_d.msi",
+        "lib_pdb.msi",
+        "tcltk_d.msi",
+        "tcltk_pdb.msi",
+        "test_d.msi",
+        "test_pdb.msi",
+        "ucrt.msi"
+      ]
+    }
+  }
+}

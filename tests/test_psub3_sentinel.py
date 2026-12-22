@@ -231,6 +231,44 @@ class SentinelTests(unittest.TestCase):
             with self.assertRaisesRegex(PreflightError, "qualification inventory"):
                 validate_candidate(request, release_root, receipt)
 
+    def test_311_inventory_requires_both_tools_installer_files(self):
+        from test_psub4_bootstrap_qualification import qualification_context
+
+        request = request_record(qualification_context(PSUB_TARGET_VERSION="3.11.18"), "build")
+        inventory = request["sentinel"]["inventory"]
+        with tempfile.TemporaryDirectory() as work:
+            release_root = Path(work)
+            release = release_root / "one" / "artifacts"
+            evidence = release / "_evidence"
+            evidence.mkdir(parents=True)
+            for name in ("artifact-sha256.txt", "pip-freeze.txt", "summary.html", "summary.txt"):
+                (evidence / name).write_bytes(b"fixture")
+            candidate = release.parent / "release.zip"
+            candidate.write_bytes(b"fixture")
+            receipt = release_root / "receipt.json"
+            receipt.write_text(json.dumps({
+                "buildId": request["id"], "targetVersion": "3.11.18", "bootstrapVersion": "Python 3.14.11",
+                "result": "success", "stage": "complete", "exitCode": 0,
+                "releaseDirectory": str(release), "releaseZip": str(candidate),
+            }), encoding="utf-8")
+            artifacts = dict.fromkeys(inventory["artifactNames"], "fixture")
+            self.assertEqual(len(artifacts), 50)
+            self.assertIn("tools.msi", artifacts)
+            metadata = {
+                "RepoCommit": request["commit"], "RepoDirty": False, "SourceVersion": "3.11.18",
+                "SourceVerification": {"actualSha256": request["sourceSha256"]},
+                "ArtifactValidation": {"targetVersion": "3.11.18", "architecture": "x64",
+                                       "artifactSha256": artifacts, "externalPayloads": inventory["externalPayloads"],
+                                       "zipSha256": digest(candidate)},
+            }
+            metadata_path = evidence / "build-metadata.json"
+            metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+            self.assertEqual(validate_candidate(request, release_root, receipt), (candidate, evidence))
+            artifacts["other.wixpdb"] = artifacts.pop("tools.wixpdb")
+            metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+            with self.assertRaisesRegex(PreflightError, "reviewed target profile"):
+                validate_candidate(request, release_root, receipt)
+
 
 if __name__ == "__main__":
     unittest.main()

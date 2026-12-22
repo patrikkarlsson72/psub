@@ -827,17 +827,17 @@ try {
         }
         $isolatedEnvironment['VCRedistDir'] = $env:VCRedistDir
         $env:VCRedistDir = (Get-Item -LiteralPath $redist).FullName.TrimEnd('\') + '\'
-    } elseif ($qualification -and $targetVersion -eq '3.12.16') {
+    } elseif ($qualification -and $targetVersion -in @('3.12.16', '3.11.18')) {
         $redist = $env:VCToolsRedistDir
         $runtimeDirectory = if ($redist) {
             Get-ChildItem -Path (Join-Path $redist 'x64\Microsoft.VC*.CRT') -Directory -ErrorAction SilentlyContinue
         }
         if (@($runtimeDirectory).Count -ne 1 -or -not $runtimeDirectory) {
-            throw 'The 3.12.16 qualification requires the selected Visual Studio x64 redistributable.'
+            throw "The $targetVersion qualification requires the selected Visual Studio x64 redistributable."
         }
         $verifyCrt = Join-Path (Split-Path -Parent $PSScriptRoot) '.github/psub/Verify-SentinelCrt.ps1'
         & $verifyCrt -RequestPath $BootstrapQualificationRequest -CrtDirectory $runtimeDirectory.FullName
-        Write-Info "Verified Visual Studio CRT for 3.12.16: $($qualification.Request.sentinel.crt.version)"
+        Write-Info "Verified Visual Studio CRT for ${targetVersion}: $($qualification.Request.sentinel.crt.version)"
         $isolatedEnvironment['VCRedistDir'] = $env:VCRedistDir
         $env:VCRedistDir = (Get-Item -LiteralPath $redist).FullName.TrimEnd('\') + '\'
     }
@@ -925,6 +925,11 @@ try {
         throw "Documentation venv Python not found: '$VenvPythonPath'. Create the venv before building."
     }
     $env:PYTHON = $BootstrapPython
+    if ($qualification -and $targetVersion -eq '3.11.18') {
+        # 3.11's MSBuild targets otherwise call find_python.bat -q without the pinned PYTHON path.
+        $isolatedEnvironment['PythonForBuild'] = $env:PythonForBuild
+        $env:PythonForBuild = '"' + $BootstrapPython + '"'
+    }
     $env:WindowsTargetPlatformVersion = $WinSdkVersion
     $env:WindowsSDKVersion = "$WinSdkVersion\"
 
