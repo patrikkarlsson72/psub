@@ -1,6 +1,6 @@
 # PSUB4 implementation plan
 
-PSUB4-A is merged. PSUB4-B is closed. PSUB4-C is planned, and PSUB4-D through F remain draft. Qualify new bootstrap and target pairs explicitly. Add independent team operation before granting access to private promotion, signing or customer delivery.
+PSUB4-A is merged. PSUB4-B is closed. PSUB4-C is planned. The PSUB4-D architecture is approved, and PSUB4-E and F remain draft. Qualify new bootstrap and target pairs explicitly. Add independent team operation before granting access to private promotion, signing or customer delivery.
 
 ## Starting point
 
@@ -60,11 +60,7 @@ The first-pass deliverable is the walkthrough and checklist. Repository settings
 
 ## D. Private artifact storage
 
-Choose a private durable store with a versioned or immutable object identity, retention and deletion controls, access logs, and tested recovery. Separate internal qualification evidence, unsigned candidates, signed candidates and approved customer artifacts by access policy. Keep Actions staging encrypted for real artifacts. Keep raw logs, keys and decrypted evidence in their authorized locations.
-
-In the design review, compare managed private object storage options against access control, lifecycle rules, egress, storage cost and operational ownership. A promotion identity should be short-lived and scoped to the approved repository, workflow, protected branch and destination. Prefer workload identity where the chosen service supports it. The build job needs no signing or customer-delivery access.
-
-Before any real artifact enters the store, demonstrate a private synthetic transfer, read-back SHA-256 verification, rejection of a destination with different bytes, restricted retrieval and audit logging. Define idempotency as the same object identity and digest. Record run, attempt, commit, receipt, artifact ID, object version, digest and approval record together. [Release record template](release_record_template.md)
+The [PSUB4-D storage plan](PSUB4-D-STORAGE-PLAN.md) compares Azure Blob Storage, AWS S3 and Cloudflare R2. The approved architecture uses private S3 Standard in `eu-north-1`. CloudFormation templates and the implementation sequence are prepared for one separately authorized synthetic pilot. The plan covers access, conditional writes, audit, retention, recovery and a future entitlement-based download path. The public repository and encrypted Actions handoff retain their current roles.
 
 ## E. Signing and release approval
 

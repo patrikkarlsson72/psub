@@ -1,0 +1,271 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Private S3 storage for one approved PSUB4-D synthetic fixture in Stockholm.
+
+Parameters:
+  ApprovedSyntheticRunId:
+    Type: String
+    AllowedPattern: '[1-9][0-9]*'
+    Description: Producing Actions run ID with an independently approved synthetic promotion on attempt 1.
+  VerifierPrincipalArn:
+    Type: String
+    AllowedPattern: 'arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+'
+    Description: Existing AWS role for the independent read-only verifier.
+  GitHubOidcProviderMode:
+    Type: String
+    AllowedValues: [Reuse, Create]
+    Default: Reuse
+    Description: Reuse this account's existing GitHub OIDC provider, or create it if absent.
+
+Conditions:
+  InStockholm: !Equals [!Ref AWS::Region, eu-north-1]
+  CreateGitHubOidcProvider: !And
+    - !Condition InStockholm
+    - !Equals [!Ref GitHubOidcProviderMode, Create]
+
+Resources:
+  ArtifactBucket:
+    Type: AWS::S3::Bucket
+    Condition: InStockholm
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        RestrictPublicBuckets: true
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpirePilotObjects
+            Prefix: synthetic/
+            Status: Enabled
+            ExpirationInDays: 14
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 1
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+          - Id: RemoveExpiredPilotDeleteMarkers
+            Prefix: synthetic/
+            Status: Enabled
+            ExpiredObjectDeleteMarker: true
+
+  ArtifactBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Condition: InStockholm
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Bucket: !Ref ArtifactBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: RequireTLS
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource:
+              - !GetAtt ArtifactBucket.Arn
+              - !Sub '${ArtifactBucket.Arn}/*'
+            Condition:
+              Bool:
+                'aws:SecureTransport': 'false'
+          - Sid: RequireCreateOnlyPut
+            Effect: Deny
+            Principal: '*'
+            Action: s3:PutObject
+            Resource: !Sub '${ArtifactBucket.Arn}/*'
+            Condition:
+              StringNotEquals:
+                's3:if-none-match': '*'
+
+  AuditBucket:
+    Type: AWS::S3::Bucket
+    Condition: InStockholm
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        RestrictPublicBuckets: true
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireAuditLogs
+            Prefix: AWSLogs/
+            Status: Enabled
+            ExpirationInDays: 90
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 1
+          - Id: RemoveExpiredAuditDeleteMarkers
+            Prefix: AWSLogs/
+            Status: Enabled
+            ExpiredObjectDeleteMarker: true
+
+  AuditBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Condition: InStockholm
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Bucket: !Ref AuditBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: RequireTLSForClients
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource:
+              - !GetAtt AuditBucket.Arn
+              - !Sub '${AuditBucket.Arn}/*'
+            Condition:
+              Bool:
+                'aws:SecureTransport': 'false'
+                'aws:PrincipalIsAWSService': 'false'
+          - Sid: AllowTrailAclCheck
+            Effect: Allow
+            Principal:
+              Service: cloudtrail.amazonaws.com
+            Action: s3:GetBucketAcl
+            Resource: !GetAtt AuditBucket.Arn
+            Condition:
+              StringEquals:
+                'aws:SourceArn': !Sub 'arn:${AWS::Partition}:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/psub4-d-synthetic-pilot'
+          - Sid: AllowTrailDelivery
+            Effect: Allow
+            Principal:
+              Service: cloudtrail.amazonaws.com
+            Action: s3:PutObject
+            Resource: !Sub '${AuditBucket.Arn}/AWSLogs/${AWS::AccountId}/*'
+            Condition:
+              StringEquals:
+                'aws:SourceArn': !Sub 'arn:${AWS::Partition}:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/psub4-d-synthetic-pilot'
+                's3:x-amz-acl': bucket-owner-full-control
+
+  PilotTrail:
+    Type: AWS::CloudTrail::Trail
+    Condition: InStockholm
+    DependsOn: AuditBucketPolicy
+    Properties:
+      TrailName: psub4-d-synthetic-pilot
+      S3BucketName: !Ref AuditBucket
+      IsLogging: true
+      IsMultiRegionTrail: false
+      IncludeGlobalServiceEvents: false
+      EnableLogFileValidation: true
+      AdvancedEventSelectors:
+        - Name: Pilot artifact object operations
+          FieldSelectors:
+            - Field: eventCategory
+              Equals: [Data]
+            - Field: resources.type
+              Equals: ['AWS::S3::Object']
+            - Field: resources.ARN
+              StartsWith:
+                - !Sub '${ArtifactBucket.Arn}/synthetic/'
+
+  GitHubOidcProvider:
+    Type: AWS::IAM::OIDCProvider
+    Condition: CreateGitHubOidcProvider
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+
+  TransferRole:
+    Type: AWS::IAM::Role
+    Condition: InStockholm
+    DependsOn: [ArtifactBucketPolicy, PilotTrail]
+    Properties:
+      Description: Upload and read back one approved synthetic fixture.
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !If
+                - CreateGitHubOidcProvider
+                - !Ref GitHubOidcProvider
+                - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com'
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                'token.actions.githubusercontent.com:aud': sts.amazonaws.com
+                'token.actions.githubusercontent.com:sub': 'repo:patrikkarlsson72/psub:environment:psub4-d-storage-pilot'
+                'token.actions.githubusercontent.com:repository_id': '1110706772'
+                'token.actions.githubusercontent.com:ref': refs/heads/main
+                'token.actions.githubusercontent.com:job_workflow_ref': patrikkarlsson72/psub/.github/workflows/psub4-d-storage-pilot.yml@refs/heads/main
+      Policies:
+        - PolicyName: TransferApprovedFixture
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub '${ArtifactBucket.Arn}/synthetic/${ApprovedSyntheticRunId}/attempt-1/fixture.zip'
+                Condition:
+                  StringEquals:
+                    's3:if-none-match': '*'
+              - Effect: Allow
+                Action: [s3:GetObject, s3:GetObjectVersion]
+                Resource: !Sub '${ArtifactBucket.Arn}/synthetic/${ApprovedSyntheticRunId}/attempt-1/fixture.zip'
+
+  VerifierRole:
+    Type: AWS::IAM::Role
+    Condition: InStockholm
+    DependsOn: PilotTrail
+    Properties:
+      Description: Independently read the approved pilot fixture and its exact versions.
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Ref VerifierPrincipalArn
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: ReadApprovedFixture
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [s3:GetObject, s3:GetObjectVersion]
+                Resource: !Sub '${ArtifactBucket.Arn}/synthetic/${ApprovedSyntheticRunId}/attempt-1/fixture.zip'
+
+
+Outputs:
+  ArtifactBucketName:
+    Condition: InStockholm
+    Value: !Ref ArtifactBucket
+  AuditBucketName:
+    Condition: InStockholm
+    Value: !Ref AuditBucket
+  PilotObjectKey:
+    Condition: InStockholm
+    Value: !Sub 'synthetic/${ApprovedSyntheticRunId}/attempt-1/fixture.zip'
+  TransferRoleArn:
+    Condition: InStockholm
+    Value: !GetAtt TransferRole.Arn
+  VerifierRoleArn:
+    Condition: InStockholm
+    Value: !GetAtt VerifierRole.Arn
