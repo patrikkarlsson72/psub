@@ -1,6 +1,7 @@
 """Local fixtures for the candidate-only request and provisioning handoff."""
 
 import json
+from subprocess import run
 import tempfile
 import unittest
 from pathlib import Path
@@ -32,6 +33,31 @@ def operator_context(**changes):
 
 
 class BootstrapQualificationTests(unittest.TestCase):
+    def test_windows_checkout_preserves_qualification_profile_bytes(self):
+        repository = Path(__file__).resolve().parents[1]
+        profile_dir = Path(".github/psub")
+        profiles = {path.relative_to(repository): path.read_bytes()
+                    for path in sorted((repository / profile_dir).glob("qualification-*.json"))}
+        self.assertIn(QUALIFICATION_311, profiles)
+        profiles[profile_dir / "qualification-future-fixture.json"] = b'{\n  "fixture": true\n}\n'
+
+        with tempfile.TemporaryDirectory() as work:
+            checkout = Path(work)
+            git = ["git", "-C", str(checkout), "-c", "core.autocrlf=true"]
+            run([*git, "init", "--quiet"], check=True, capture_output=True)
+            (checkout / ".gitattributes").write_bytes((repository / ".gitattributes").read_bytes())
+            (checkout / profile_dir).mkdir(parents=True)
+            for path, content in profiles.items():
+                (checkout / path).write_bytes(content)
+            paths = [path.as_posix() for path in profiles]
+            run([*git, "add", "--", ".gitattributes", *paths], check=True, capture_output=True)
+            for path in profiles:
+                (checkout / path).unlink()
+            run([*git, "checkout", "--", *paths], check=True, capture_output=True)
+            for path, content in profiles.items():
+                with self.subTest(profile=path):
+                    self.assertEqual((checkout / path).read_bytes(), content)
+
     def test_312_operator_uses_the_qualified_inputs(self):
         record = request_record(qualification_context(PSUB_TARGET_VERSION="3.12.16"), "build")
         self.assertEqual((record["targetVersion"], record["bootstrap"]), ("3.12.16", "3.14.11"))

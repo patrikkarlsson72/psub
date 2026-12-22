@@ -2,6 +2,16 @@
 
 The existing **PSUB4 bootstrap qualification** workflow can request standard CPython 3.11.18 x64 with the pinned 3.14.11 x64 NuGet bootstrap. The 3.11.18 operator build remains disabled. PSUB2-B/C exercised upstream 3.11.18 HTML generation with the 3.14.10 bootstrap and used fixtures for compilation and MSI packaging. The first hosted qualification must produce a full build and real installer evidence for this pair. [PSUB2-B/C Windows evidence](PSUB2-BC-WINDOWS-QUALIFICATION.md#automated-and-live-gui-checks) · [PSUB1-B2 helper and documentation probes](PSUB1-B2-RESULTS.md#bootstrap-compatibility-findings)
 
+## Hosted attempt 51061909768
+
+The single authorized attempt ran on protected `main` at commit `4a986e339887523e91f95f14d6772460b3ebae76`. GitHub recorded manual Solo approval in `psub3-build-solo` with request SHA-256 `311e1e455e23e082a2a6b38697242b6cedf1a132b627ea8b08890c7baa1dd22c`. The Windows job downloaded the matching request artifact but stopped at **Verify build review and exact inputs** with “Request differs from this gate's immutable inputs.” Build and evidence upload were skipped. [Actions run](https://github.com/patrikkarlsson72/psub/actions/runs/51061909768) · [Immutable request artifact](https://github.com/patrikkarlsson72/psub/actions/runs/51061909768/artifacts/17549155108)
+
+A local checkout of the producing commit with `core.autocrlf=true` reproduced the mismatch. The only differing request field was `qualificationProfileSha256`. The committed LF profile hashed to `79d295712e51adc7b446c841e0c2a86c08246b271f8805d6adb2ff49dbed1d74`, and the CRLF checkout hashed to `4dc5caf67c8a237735c194ca569c7853e1cb3f93cc51dd4a5e0182a7f94d284b`. The runner log does not include its recomputed digest. At the producing commit, only the 3.12.16 profile had an LF checkout rule.
+
+`.gitattributes` now enforces LF for all `.github/psub/qualification-*.json` profiles. A local Git regression test checks byte-for-byte equality after checkout with `core.autocrlf=true` for every existing profile and a new fixture profile. The approval gate continues to hash the exact checkout bytes.
+
+The qualification switch was reset to `false` and verified. The run produced no candidate, so the clean offline installation and 3.11.9 upgrade remain pending. The 3.11.18 operator build remains disabled.
+
 ## Reviewed inputs
 
 | Input | Requirement |
