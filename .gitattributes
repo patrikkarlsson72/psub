@@ -1,4 +1,4 @@
 /provisioning/windows-build-tools.json text eol=lf
 /provisioning/bootstrap-3.14.11-candidate.json text eol=lf
 /.github/psub/build-targets.json text eol=lf
-/.github/psub/qualification-3.12.16.json text eol=lf
+/.github/psub/qualification-*.json text eol=lf
