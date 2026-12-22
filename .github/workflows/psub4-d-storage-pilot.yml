@@ -1,0 +1,95 @@
+name: PSUB4-D storage pilot
+
+on:
+  workflow_call:
+    inputs:
+      source_run_id:
+        type: string
+        required: true
+      candidate_artifact_id:
+        type: string
+        required: true
+
+    secrets:
+      artifact_bucket:
+        required: true
+      transfer_role_arn:
+        required: true
+
+permissions: {}
+
+env:
+  PSUB_SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+  PSUB_CANDIDATE_ARTIFACT_ID: ${{ inputs.candidate_artifact_id }}
+  PSUB_APPROVED_RUN_ID: ${{ vars.PSUB4_D_APPROVED_RUN_ID }}
+  PSUB_STORAGE_BUCKET: ${{ secrets.artifact_bucket }}
+  PSUB_TRANSFER_ROLE: ${{ secrets.transfer_role_arn }}
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  prepare-transfer:
+    if: >-
+      github.repository_id == '1110706772' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.workflow_ref == 'patrikkarlsson72/psub/.github/workflows/psub4-d-synthetic-transfer.yml@refs/heads/main' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.run_attempt == '1' && vars.PSUB4_D_ENABLE_STORAGE_PILOT == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      request-sha: ${{ steps.request.outputs.sha }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify the producing run and bind the transfer request
+        id: request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/psub/storage_pilot.py prepare
+
+  transfer:
+    needs: prepare-transfer
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: psub4-d-storage-pilot
+      url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    concurrency:
+      group: psub4-d-storage-${{ vars.PSUB4_D_APPROVED_RUN_ID }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify the source again and check the exact transfer approval
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PSUB_TRANSFER_REQUEST_SHA: ${{ needs.prepare-transfer.outputs.request-sha }}
+        run: python3 .github/psub/storage_pilot.py verify
+      - name: Obtain short-lived AWS credentials through OIDC
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          aws-region: eu-north-1
+          role-to-assume: ${{ env.PSUB_TRANSFER_ROLE }}
+          allowed-account-ids: ${{ steps.verify.outputs.account }}
+          role-session-name: psub4-d-${{ github.run_id }}-1
+          role-duration-seconds: 900
+          unset-current-credentials: true
+          mask-aws-account-id: true
+      - name: Transfer, verify, and record the exact S3 version
+        env:
+          PSUB_TRANSFER_REQUEST_SHA: ${{ needs.prepare-transfer.outputs.request-sha }}
+          AWS_MAX_ATTEMPTS: '1'
+          AWS_IGNORE_CONFIGURED_ENDPOINT_URLS: 'true'
+        run: python3 .github/psub/storage_pilot.py transfer

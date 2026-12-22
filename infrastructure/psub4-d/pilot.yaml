@@ -58,6 +58,17 @@ Resources:
             Status: Enabled
             ExpiredObjectDeleteMarker: true
 
+          - Id: ExpirePilotReceipts
+            Prefix: receipts/synthetic/
+            Status: Enabled
+            ExpirationInDays: 90
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 1
+          - Id: RemoveExpiredPilotReceiptDeleteMarkers
+            Prefix: receipts/synthetic/
+            Status: Enabled
+            ExpiredObjectDeleteMarker: true
+
   ArtifactBucketPolicy:
     Type: AWS::S3::BucketPolicy
     Condition: InStockholm
@@ -182,6 +193,7 @@ Resources:
             - Field: resources.ARN
               StartsWith:
                 - !Sub '${ArtifactBucket.Arn}/synthetic/'
+                - !Sub '${ArtifactBucket.Arn}/receipts/synthetic/'
 
   GitHubOidcProvider:
     Type: AWS::IAM::OIDCProvider
@@ -197,7 +209,7 @@ Resources:
     Condition: InStockholm
     DependsOn: [ArtifactBucketPolicy, PilotTrail]
     Properties:
-      Description: Upload and read back one approved synthetic fixture.
+      Description: Upload and read back one approved synthetic fixture and its verified receipts.
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -222,20 +234,24 @@ Resources:
             Statement:
               - Effect: Allow
                 Action: s3:PutObject
-                Resource: !Sub '${ArtifactBucket.Arn}/synthetic/${ApprovedSyntheticRunId}/attempt-1/fixture.zip'
+                Resource:
+                  - !Sub '${ArtifactBucket.Arn}/synthetic/${ApprovedSyntheticRunId}/attempt-1/fixture.zip'
+                  - !Sub '${ArtifactBucket.Arn}/receipts/synthetic/${ApprovedSyntheticRunId}/attempt-1/transfer-*.json'
                 Condition:
                   StringEquals:
                     's3:if-none-match': '*'
               - Effect: Allow
                 Action: [s3:GetObject, s3:GetObjectVersion]
-                Resource: !Sub '${ArtifactBucket.Arn}/synthetic/${ApprovedSyntheticRunId}/attempt-1/fixture.zip'
+                Resource:
+                  - !Sub '${ArtifactBucket.Arn}/synthetic/${ApprovedSyntheticRunId}/attempt-1/fixture.zip'
+                  - !Sub '${ArtifactBucket.Arn}/receipts/synthetic/${ApprovedSyntheticRunId}/attempt-1/transfer-*.json'
 
   VerifierRole:
     Type: AWS::IAM::Role
     Condition: InStockholm
     DependsOn: PilotTrail
     Properties:
-      Description: Independently read the approved pilot fixture and its exact versions.
+      Description: Independently read the approved pilot fixture and its verified receipts.
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -250,7 +266,9 @@ Resources:
             Statement:
               - Effect: Allow
                 Action: [s3:GetObject, s3:GetObjectVersion]
-                Resource: !Sub '${ArtifactBucket.Arn}/synthetic/${ApprovedSyntheticRunId}/attempt-1/fixture.zip'
+                Resource:
+                  - !Sub '${ArtifactBucket.Arn}/synthetic/${ApprovedSyntheticRunId}/attempt-1/fixture.zip'
+                  - !Sub '${ArtifactBucket.Arn}/receipts/synthetic/${ApprovedSyntheticRunId}/attempt-1/transfer-*.json'
 
 
 Outputs:
