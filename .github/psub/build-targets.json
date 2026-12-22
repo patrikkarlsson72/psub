@@ -50,5 +50,15 @@
       "sourceSignatureUrl": "https://www.python.org/ftp/python/3.13.18/Python-3.13.18.tar.xz.asc",
       "sourceKeyUrl": "https://keys.openpgp.org/vks/v1/by-fingerprint/7169605F62C751356D054A26A821E680E5FA6305"
     }
+  },
+  "3.12.16": {
+    "enabled": true,
+    "qualification": {
+      "status": "qualified",
+      "run": "50913298772",
+      "evidence": "documentation/PSUB4-B-312-HOSTED-QUALIFICATION.md#hosted-result",
+      "bootstrapManifestSha256": "5d895c38204699334eada52bb9fa8f01f3fca7ca53f151fb21fe6cda345c2243",
+      "qualificationProfileSha256": "d50f76dfb9c37480060ab681fe9eed5ab0a2520697032eb1f6421114847cca04"
+    }
   }
 }

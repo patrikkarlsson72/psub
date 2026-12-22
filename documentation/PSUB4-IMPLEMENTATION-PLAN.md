@@ -8,14 +8,14 @@ PSUB3 is closed with limitations. The approved PSUB3-C run built standard CPytho
 
 ## A. Simple version selection
 
-The [PSUB4 build workflow](../.github/workflows/psub4-build.yml) and [reviewed target catalog](../.github/psub/build-targets.json) implement this scope for standard 3.13.18 x64. The catalog matches the retained PSUB3-C qualification inputs, including the provisioning manifest from the producing commit. The workflow reuses the existing Windows enable variable and build approval environments. Independent review is the default, with an explicit Solo choice for individually authorized builds. The [operator guide](../RELEASE-OPERATOR-GUIDE.md#build-a-qualified-cpython-version) describes dispatch and encrypted evidence retrieval.
+The [PSUB4 build workflow](../.github/workflows/psub4-build.yml) and [reviewed target catalog](../.github/psub/build-targets.json) cover standard 3.12.16 and 3.13.18 x64. The catalog binds each entry to its PSUB4-B qualification evidence. The workflow reuses the existing Windows enable variable and build approval environments. Independent review is the default, with an explicit Solo choice for individually authorized builds. The [operator guide](../RELEASE-OPERATOR-GUIDE.md#build-a-qualified-cpython-version) describes dispatch and encrypted evidence retrieval.
 
 Expose one version field in a manual dispatch on protected `main`. The operator enters an exact final version, such as `3.13.18`. Resolve it against one reviewed, version-controlled catalog before scheduling Windows work or requesting approval. Reject unknown, disabled and unqualified entries. Keep standard x64 fixed for the initial scope. Show the resolved target, runner, source and bootstrap in the build request so the operator does not have to supply download URLs, hashes or toolchain arguments.
 
 | Target | Proposed starting eligibility |
 |---|---|
 | Standard CPython 3.13.18 x64 | First selectable entry, based on PSUB3-C. |
-| Standard CPython 3.12.16 x64 | Next candidate. Reuse PSUB2 installer and engine evidence, then review the hosted differences before enabling it. |
+| Standard CPython 3.12.16 x64 | Selectable based on PSUB4-B and retained PSUB2 installer and engine evidence. |
 | CPython 3.11.18 | Keep its existing manual qualification scope. Hosted eligibility requires separate evidence. |
 
 Each entry identifies the exact target and architecture, official source archive and independently sourced SHA-256, expected signature provenance, exact bootstrap and manifest digest, runner and disk limits, and target-specific SDK and CRT policy. Link the qualification evidence for the entry. New patch versions get reviewed entries and their own immutable requests. The existing PowerShell CLI runs with the resolved values. Keep the 3.13.18 app-local CRT checks and pre-build disk gates in that path. [Release runbook](release_runbook.md) · [Bootstrap policy](setup_bootstrap_python.md)
@@ -24,7 +24,7 @@ Acceptance requires local checks that an approved version resolves to the record
 
 ## B. Bootstrap qualification
 
-PSUB4-B is approved for standard 3.13.18 x64 with the pinned 3.14.11 x64 NuGet bootstrap. The operator catalog binds this exact hosted pair to run 50896971070 and its focused upgrade evidence. Local CLI and GUI policy and earlier target approvals retain their scope. A qualification-only profile prepares 3.12.16 for a separately authorized run. Hosted 3.11 remains pending. [Bootstrap review](PSUB4-B-BOOTSTRAP-REVIEW.md) · [Approved hosted result](PSUB4-B-HOSTED-QUALIFICATION.md#approved-hosted-result) · [3.12.16 qualification](PSUB4-B-312-HOSTED-QUALIFICATION.md)
+PSUB4-B is approved for standard 3.12.16 and 3.13.18 x64 with the pinned 3.14.11 x64 NuGet bootstrap. The operator catalog binds the exact hosted pairs to runs 50913298772 and 50896971070 and their focused upgrade evidence. Local CLI and GUI policy and earlier target approvals retain their scope. Hosted 3.11 remains pending. [Bootstrap review](PSUB4-B-BOOTSTRAP-REVIEW.md) · [Approved hosted result](PSUB4-B-HOSTED-QUALIFICATION.md#approved-hosted-result) · [3.12.16 qualification](PSUB4-B-312-HOSTED-QUALIFICATION.md)
 
 Propose qualification per target, architecture and build mode. Start with existing discovery, helper, venv, pip, TLS and documentation probes. Use an end-to-end build and focused installer checks only where the bootstrap or dependency changes affect an enabled pair. Compare to the approved Build Evidence and record the reason for each new check. Enabling a new pair requires reviewed pins and a qualification record. Keep the prior entry available only while it remains acceptable under the reviewed security policy.
 

@@ -76,7 +76,7 @@ class SentinelTests(unittest.TestCase):
         for version in ("", "v3.13.18", "3.13.18rc1", "3.13.18\n", "3.13.018"):
             with self.subTest(version=version), self.assertRaisesRegex(ValueError, "exact final"):
                 request_record(self.build_context(PSUB_TARGET_VERSION=version), "build")
-        for version in ("3.11.18", "3.12.16", "3.13.19"):
+        for version in ("3.11.18", "3.12.17", "3.13.19"):
             with self.subTest(version=version), self.assertRaisesRegex(ValueError, "Unknown build target"):
                 request_record(self.build_context(PSUB_TARGET_VERSION=version), "build")
         baseline = json.loads(TARGET_CATALOG.read_bytes())
