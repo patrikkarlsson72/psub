@@ -1,6 +1,6 @@
 # PSUB4 implementation plan
 
-PSUB4-A is merged and PSUB4-B is closed. PSUB4-C remains pending. The PSUB4-D synthetic S3 pilot is shelved. Signing and commercial distribution in PSUB4-E and F remain draft. Implementation is paused pending a new assignment.
+PSUB4-A is merged and PSUB4-B is closed. PSUB4-C is paused pending colleague availability. The PSUB4-D synthetic S3 pilot is shelved. Signing and commercial distribution in PSUB4-E and F remain draft. Implementation is paused pending a new assignment.
 
 ## Architecture review
 
@@ -9,7 +9,7 @@ The [authoritative architecture](../HANDOVER.md#authoritative-architecture) keep
 | Work | Alignment, deviations and reusable components |
 |---|---|
 | PSUB4-A and B | The manual operator workflow and qualified target catalog align with the decision. Reuse exact target and bootstrap pins, Windows provisioning, build approval, terminal receipts, Build Evidence and encrypted Actions handoff. Real Windows runs end at qualification handoff. |
-| PSUB4-C | The GitHub-only independent workflow aligns with the decision. The independent settings and live exercise remain open. The last settings review found no required reviewers or deployment branch policy on `psub3-build`. The `psub3-release` environment was absent. Reuse the retained Solo fixture and Windows evidence for read-only onboarding. Preserve separate reviewers, exact approval comments and digest checks for the future authorized independent exercise. |
+| PSUB4-C | The GitHub-only independent workflow aligns with the decision. The independent build gate is configured. The release gate and live exercise remain open. See the [dated readiness record](#2026-12-23-readiness-record). Reuse the retained Solo fixture and Windows evidence for read-only onboarding. Preserve separate reviewers, exact approval comments and digest checks for the future authorized independent exercise. |
 | PSUB4-D | The synthetic storage workflow uses OIDC and S3 after an Actions promotion. Its use as part of operator acceptance would introduce an AWS dependency. The workflow is separate from the current internal build and retrieval path. Retain its conditional write, exact version read-back, private receipt, strict retry and CloudTrail patterns for commercial design review. |
 | PSUB4-E and F | A separate signing, final release approval, purchase and entitlement flow remains to be designed. Reuse approved build evidence and candidate hashes as inputs. Commercial release approval must bind the verified final signed digest and destination. |
 
@@ -43,7 +43,25 @@ Propose qualification per target, architecture and build mode. Start with existi
 
 ## C. Team operation and synthetic reliability
 
-Live independent team validation is pending until separate build and release reviewers are available. The read-only walkthrough uses retained evidence and can proceed in the meantime.
+PSUB4-C is paused pending colleague availability. The read-only walkthrough can use retained evidence when a colleague is available.
+
+### 2026-12-23 readiness record
+
+The settings review used the approved architecture baseline at `5a0a482`.
+
+| Control or evidence | Recorded status |
+|---|---|
+| Protected `main` | GitHub reported both rulesets effective. [Protect main](https://github.com/patrikkarlsson72/psub/rules/30104707) requires a PR with zero approving reviews and blocks deletion and force pushes. The [main-only update ruleset](https://github.com/patrikkarlsson72/psub/rules/30305949) allows Repository administrators to bypass the update restriction through PRs only. The owner remains the sole administrator. Configuration verified by API readback. |
+| Independent build gate | `psub3-build` requires `patrikkarlsson72`, prevents self-review, restricts deployments to the `main` branch and disables administrator bypass. Configuration verified. |
+| Independent release gate | `psub3-release` exists, restricts deployments to the `main` branch and disables administrator bypass. A required release reviewer and self-review prevention are pending. |
+| Solo cleanup and Windows switches | Both Solo environments retain the owner as required reviewer, allow Solo self-review, restrict deployments to the `main` branch and disable administrator bypass. `PSUB3_SOLO_OPERATOR` was cleared and verified absent. `PSUB3_ENABLE_WINDOWS_PREFLIGHT`, `PSUB3_ENABLE_WINDOWS_SENTINEL` and `PSUB4_ENABLE_BOOTSTRAP_QUALIFICATION` are all `false`. |
+| Actions access | Default workflow token permissions are read-only and Actions PR approvals are disabled. The repository has no other collaborators. The sole repository-scoped Actions secret is `PSUB3_RECIPIENT_PUBLIC_KEY`. Its documented purpose is to hold the Windows evidence recipient's OpenPGP public key. The stored value remains unconfirmed. |
+| Artifact retrieval and local decryption | Reused the retained [Actions artifact 17552199923](https://github.com/patrikkarlsson72/psub/actions/runs/51064589136/artifacts/17552199923) from run 51064589136. Its archive SHA-256 matched the approved record, and the extracted ciphertext matched the archive member byte for byte. The retained locally decrypted evidence contained the exact approved request, and the retained candidate ZIP matched its recorded SHA-256. [PSUB4-B qualification](PSUB4-B-311-HOSTED-QUALIFICATION.md#hosted-result) |
+| Standalone EXE installation | A standalone EXE installation test was reported. The retained candidate contains `python-3.11.18-amd64.exe`. The tested executable's digest, test conditions and result were unavailable for review, so standalone installation remains unverified. The approved PSUB4-B clean offline installation and focused upgrade cover the complete release layout. [PSUB4-B installation record](PSUB4-B-311-HOSTED-QUALIFICATION.md#clean-offline-installation) |
+
+Before inviting the test dispatcher, confirm the stored recipient key is the intended public key. Keep the private key local. Name the distinct release reviewer, enable required review and self-review prevention on `psub3-release`, and identify the trusted colleague who will dispatch. The dispatcher, build reviewer and release reviewer must be three distinct accounts. Grant dispatcher write access only after these checks. Solo cleanup is complete.
+
+After colleagues are available, obtain separate authorization for the independent synthetic pilot. The live build and release approvals, checksum-verified promotion, hosted verification of the synthetic reliability diagnostics and five-minute active-effort target are still open. Reuse the retained synthetic Solo run and Windows records for the walkthrough. The entire internal exercise remains AWS-independent.
 
 ### Read-only colleague walkthrough
 
@@ -51,7 +69,7 @@ Send one message with the operator guide link, the retained synthetic run, and t
 
 ### Prerequisites for an independent pilot
 
-The settings check at PSUB4-B closeout found `psub3-build` without protection rules, no `psub3-release`, and an active PR rule on `main` requiring zero approving reviews. Before scheduling a pilot or granting collaborator write access, the owner reviews the PR approval policy and verifies the applied rules. The owner assigns three separate GitHub accounts and verifies both independent environments have the named reviewer, prevention of self-review, administrator bypass disabled and deployments restricted to `main`. Keep the existing Solo path for separately authorized builds. GitHub requires repository write access for manual dispatch. The read-only walkthrough can proceed while these settings await separate authorization. [GitHub environment settings](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) · [GitHub manual dispatch](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
+Use the [readiness record](#2026-12-23-readiness-record) for the current gaps. Before an authorized pilot, verify the dispatcher has write access for manual dispatch and both independent environments have distinct named reviewers, self-review prevention, administrator bypass disabled and deployments restricted to `main`. Keep the existing Solo path for separately authorized builds. [GitHub environment settings](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) · [GitHub manual dispatch](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
 
 | Role | One action during the authorized pilot |
 |---|---|
